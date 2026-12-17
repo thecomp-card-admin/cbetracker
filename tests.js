@@ -546,6 +546,135 @@ test('formatting: grouped sets', () => {
   eq(L.fmtSets(sets(57.5, [10, 10, 9])), '57.5 × 10/10/9');
 });
 
+// ================================================================= INVARIANTS (seeded random histories)
+// Each run replays a few hundred random lifts and logs through the real rules and checks properties that
+// must hold for any history. Seeded, so a failure is reproducible: the message names the seed.
+function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function randomLift(R, id) {
+  const eq0 = L.EQUIPMENT[Math.floor(R() * 4)]; // no bodyweight: needs a bw
+  const d = L.equipmentDefaults(eq0);
+  const n = 1 + Math.floor(R() * 4);
+  const repMin = d.repMin, repMax = Math.max(repMin, d.repMax);
+  const w = L.rw(d.increment * (2 + Math.floor(R() * 30)));
+  const reps = Array.from({ length: n }, () => repMin + Math.floor(R() * (repMax - repMin + 1)));
+  return mkLift(id, eq0, n, w, reps, { repMin, repMax });
+}
+/** Random log against the current target: hit, beat, miss, partial, skip, or held. */
+function randomHistory(R, lift, count) {
+  const items = [];
+  const steps = [];
+  for (let i = 0; i < count; i++) {
+    const P = L.replayLift(lift, items, S);
+    const date = L.addDays('2026-01-05', i * 3);
+    if (P.suggestion && R() < 0.5) {
+      items.push({ kind: 'event', type: R() < 0.7 ? 'stepback' : 'dismiss', ts: i * 10 + 1, date, sets: P.suggestion.sets });
+      steps.push({ event: true });
+      continue;
+    }
+    const target = P.target.sets;
+    const roll = R();
+    let work, status = 'done', held = false;
+    if (roll < 0.45) work = target.map((t) => ({ ...t, done: true }));
+    else if (roll < 0.6) work = target.map((t) => ({ w: t.w, r: t.r + 1, done: true }));
+    else if (roll < 0.85) work = target.map((t, k) => ({ w: t.w, r: Math.max(1, t.r - (k === 0 ? 1 + Math.floor(R() * 3) : 0)), done: true }));
+    else if (roll < 0.92) { work = []; status = 'skipped'; }
+    else { work = target.map((t) => ({ ...t, done: true })); held = true; }
+    items.push({ kind: 'session', sessionId: `r${i}`, date, ts: i * 10, bw: null, tags: [],
+      entry: { liftId: lift.id, status, held, target, prescribed: lift.sets, work, ramp: [], drop: [] } });
+    steps.push({ before: P, target, work, status, held });
+  }
+  return { items, steps };
+}
+const RUNS = 250;
+test(`invariants: ${RUNS} random histories — target shape, floor, and 'rep' steps always score higher`, () => {
+  for (let seed = 1; seed <= RUNS; seed++) {
+    const R = rng(seed);
+    const lift = randomLift(R, `x${seed}`);
+    const { items } = randomHistory(R, lift, 12 + Math.floor(R() * 12));
+    const P = L.replayLift(lift, items, S);
+    const t = P.target;
+    ok(t.sets.length === lift.sets, `seed ${seed}: target has ${t.sets.length} sets, lift has ${lift.sets}`);
+    ok(t.sets.every((x) => x.w >= -1e-9 && Number.isInteger(x.r) && x.r >= 1), `seed ${seed}: bad set in ${L.fmtSets(t.sets)}`);
+    ok(t.sets.every((x, k) => k === 0 || t.sets[k - 1].w >= x.w - 1e-9), `seed ${seed}: target not heaviest-first`);
+    if (t.kind === 'rep' || t.kind === 'moveup' || t.kind === 'catchup') {
+      const floor = Math.min(S.moveUpReps, lift.repMin);
+      ok(t.sets.every((x) => x.r >= floor), `seed ${seed}: reps under the floor in ${L.fmtSets(t.sets)}`);
+    }
+    if (t.kind === 'rep') {
+      ok(L.liftScore(t.sets, lift.sets) > L.liftScore(P.baseline, lift.sets) + 1e-9, `seed ${seed}: rep target ${L.fmtSets(t.sets)} not above best ${L.fmtSets(P.baseline)}`);
+    }
+  }
+});
+test(`invariants: best holds — between events the baseline score never drops (${RUNS} histories)`, () => {
+  for (let seed = 1; seed <= RUNS; seed++) {
+    const R = rng(1000 + seed);
+    const lift = randomLift(R, `b${seed}`);
+    const { items } = randomHistory(R, lift, 20);
+    const P = L.replayLift(lift, items, S);
+    for (const tl of P.timeline) {
+      const sc = L.liftScore(tl.baselineAfter, lift.sets);
+      const before = L.liftScore(tl.baselineBefore, lift.sets);
+      ok(sc >= before - 1e-9, `seed ${seed}: baseline dropped on ${tl.date} (${L.fmtSets(tl.baselineBefore)} → ${L.fmtSets(tl.baselineAfter)})`);
+    }
+  }
+});
+test(`invariants: hitting the target exactly is a hit, clears the miss streak, and becomes the best (${RUNS} histories)`, () => {
+  for (let seed = 1; seed <= RUNS; seed++) {
+    const R = rng(2000 + seed);
+    const lift = randomLift(R, `h${seed}`);
+    const { items } = randomHistory(R, lift, 8 + Math.floor(R() * 8));
+    const P = L.replayLift(lift, items, S);
+    if (P.target.kind === 'hold') continue;
+    const tgt = P.target.sets;
+    const work = tgt.map((x) => ({ ...x, done: true }));
+    ok(L.evaluateTarget(tgt, work).hit, `seed ${seed}: exact target not a hit`);
+    const items2 = items.concat([{ kind: 'session', sessionId: 'z', date: '2027-06-01', ts: 999999, bw: null, tags: [],
+      entry: { liftId: lift.id, status: 'done', held: false, target: tgt, prescribed: lift.sets, work, ramp: [], drop: [] } }]);
+    const P2 = L.replayLift(lift, items2, S);
+    eq(P2.missStreak, 0, `seed ${seed}: miss streak after a hit`);
+    const sB = L.liftScore(P.baseline, lift.sets), sT = L.liftScore(tgt, lift.sets);
+    if (sT >= sB - 1e-9) eq(P2.baseline, L.heavyFirst(tgt), `seed ${seed}: hit at or above best should become the best`);
+  }
+});
+test('invariants: held sessions never add a miss; skipped sessions change nothing', () => {
+  for (let seed = 1; seed <= 120; seed++) {
+    const R = rng(3000 + seed);
+    const lift = randomLift(R, `k${seed}`);
+    const { items } = randomHistory(R, lift, 10);
+    const P = L.replayLift(lift, items, S);
+    const t = P.target.sets;
+    const bad = t.map((x) => ({ w: x.w, r: Math.max(1, x.r - 3), done: true }));
+    const add = (extra) => L.replayLift(lift, items.concat([{ kind: 'session', sessionId: 'n', date: '2027-06-01', ts: 999999, bw: null, tags: [], entry: { liftId: lift.id, prescribed: lift.sets, target: t, ramp: [], drop: [], ...extra } }]), S);
+    eq(add({ status: 'done', held: true, work: bad }).missStreak, P.missStreak, `seed ${seed}: held miss counted`);
+    const sk = add({ status: 'skipped', held: false, work: [] });
+    eq([sk.missStreak, sk.number, sk.baseline, sk.target], [P.missStreak, P.number, P.baseline, P.target], `seed ${seed}: skip changed state`);
+  }
+});
+test('invariants: analyze is order-independent and deterministic', () => {
+  const st = mkSeasonState();
+  const a1 = JSON.stringify(L.analyze(st, '2027-03-01'));
+  const shuffled = { ...st, sessions: st.sessions.slice().reverse() };
+  const a2 = JSON.stringify(L.analyze(shuffled, '2027-03-01'));
+  eq(a1 === a2, true, 'shuffled input changed the analysis');
+  eq(JSON.stringify(L.analyze(st, '2027-03-01')) === a1, true, 'second run differed');
+});
+test('invariants: season bar never drops from one season to the next', () => {
+  const st = mkSeasonState();
+  const A = L.analyze(st, '2027-06-01');
+  for (let i = 1; i < A.seasons.length; i++) {
+    const prev = L.seasonResults({ lifts: Object.values(A.perLift), seasons: A.seasons, index: i - 1, sessions: A.sessionStats });
+    const cur = L.seasonResults({ lifts: Object.values(A.perLift), seasons: A.seasons, index: i, sessions: A.sessionStats });
+    cur.perLift.forEach((p, k) => ok(p.bar >= prev.perLift[k].bar - 1e-9, `season ${i + 1} ${p.liftId}: bar ${p.bar} < ${prev.perLift[k].bar}`));
+  }
+});
+test('compat: an old saved state with missing optional fields still analyzes', () => {
+  const st = mkSeasonState();
+  delete st.settings; delete st.meta; delete st.events;
+  st.sessions.forEach((s) => { delete s.tags; delete s.note; delete s.bw; delete s.finishedAt; });
+  const A = L.analyze({ ...st, settings: undefined, meta: undefined }, '2027-03-01');
+  ok(A.sessionStats.length === st.sessions.length && Object.keys(A.perLift).length === 3);
+});
+
 // ---------------------------------------------------------------- state builders for analyze tests
 function mkState() {
   const lifts = {
