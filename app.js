@@ -191,7 +191,7 @@ function setupView() {
       <div class="card"><ol class="steps-list">
         <li>Enter the working weights you use now. Those sets become your starting number.</li>
         <li>Pick up to 5 focus lifts for the season.</li>
-        <li>Train. Each lift shows today's target, your number, and your career high.</li>
+        <li>Train. Each lift shows today's target, your number, and your career best.</li>
       </ol></div>
       <p class="hint small">Everything stays on this phone. Nothing is uploaded anywhere.</p>
       <button class="btn primary big" data-act="setup-step" data-step="1">Set up</button>
@@ -421,7 +421,7 @@ function liftCard(id) {
     <div class="lift-h"><div><div class="lift-title">${star}${esc(lf.name)}</div><div class="lift-meta">${esc(meta)}</div></div><div class="badges">${badges.join('')}</div></div>
     <div class="lift-stats">
       <div class="kv"><span class="k">Number</span><span class="v">${f1(P.number)}</span></div>
-      <div class="kv"><span class="k">Career high</span><span class="v">${esc(chText)}</span>${chSub ? `<span class="k">${esc(chSub)}</span>` : ''}</div>
+      <div class="kv"><span class="k">Career best</span><span class="v">${esc(chText)}</span>${chSub ? `<span class="k">${esc(chSub)}</span>` : ''}</div>
       <div class="kv wide"><span class="k">Today's target</span><span class="v target">${esc(fs(dl.target))}${kindTag}</span></div>
     </div>
     ${suggestHTML(id)}
@@ -456,9 +456,22 @@ function suggestHTML(id) {
     <div class="chips">${ctx.map((t) => `<span class="chip static">${esc(t)}</span>`).join('')}</div>
     <div class="btn-row"><button class="btn sm primary" data-act="sb-accept" data-id="${id}">Step back</button><button class="btn sm" data-act="sb-dismiss" data-id="${id}">Dismiss</button></div></div>`;
 }
+/** The moment a set beats your career best: gold pulse on the row (a sweep across the card for a new heaviest) and a haptic pattern. */
+function celebrate(id, i, big) {
+  ui.celebrate = { id, i, big, at: Date.now() };
+  if (navigator.vibrate) navigator.vibrate(big ? [20, 50, 20, 50, 60] : [20, 50, 40]);
+}
 function rerenderCard(id) {
   const el = document.getElementById(`card-${id}`);
   if (el) el.outerHTML = liftCard(id);
+  const c = ui.celebrate;
+  if (c && c.id === id && Date.now() - c.at < 1000) {
+    ui.celebrate = null;
+    const card = document.getElementById(`card-${id}`);
+    const row = card && card.querySelector(`.set.work[data-i="${c.i}"]`);
+    if (row) row.classList.add('pop');
+    if (card && c.big) card.classList.add('sweep');
+  }
 }
 function patchCard(id) {
   const card = document.getElementById(`card-${id}`);
@@ -570,16 +583,18 @@ function reportHTML(sid, fresh = false) {
     return `<tr><td class="name">${starName(id)}${x.moveUp ? ' <span class="muted">↑</span>' : ''}</td><td>${f1(x.score)}</td><td>${pct((x.ratio - 1) * 100)}</td><td>${status}</td></tr>`;
   }).join('');
   const skipped = s.lifts.filter((e) => e.status === 'skipped').map((e) => esc(liftName(e.liftId)));
+  const verdict = verdictLine(st);
   const actions = fresh ? `<button class="btn primary big" data-act="close-sheet">Done</button>`
     : `<div class="btn-row"><button class="btn" data-act="edit-session" data-id="${sid}">Edit</button><button class="btn danger" data-act="delete-session" data-id="${sid}">Delete</button></div>`;
   return `<div class="sheet-h"><div><div class="eyebrow">Report card</div><h2>${esc(s.dayName || '')} · ${dLabel(s.date)}</h2></div><button class="btn sm" data-act="close-sheet">${fresh ? 'Done' : 'Close'}</button></div>
+    ${verdict ? `<p class="verdict">${verdict}</p>` : ''}
     <div class="hero-row">
       <div class="stat hero"><div class="k">Session rating</div><div class="v ${ok(rating) && rating >= 1000 ? 'up' : ''}">${f0(rating)}</div><div class="sub">1000 = your normal day</div></div>
       <div class="stat"><div class="k">Effort</div><div class="v">${eff(st.effort)}</div><div class="sub">${Math.round((st.effort || 0) * 3)} of 3 checks</div></div>
     </div>
     <div class="tiles">
       <div class="stat"><div class="k">Targets hit</div><div class="v">${st.hits}/${st.targets}</div></div>
-      <div class="stat"><div class="k">Career highs</div><div class="v">${st.ch.length}</div></div>
+      <div class="stat ${st.ch.some((c) => c.type === 'heaviest') ? 'gold' : ''}"><div class="k">Career bests</div><div class="v">${st.ch.length}</div></div>
       <div class="stat"><div class="k">Held · skipped</div><div class="v">${st.held} · ${st.skipped}</div></div>
     </div>
     ${chList ? `<div class="card tight"><ul class="list">${chList}</ul></div>` : ''}
@@ -590,6 +605,17 @@ function reportHTML(sid, fresh = false) {
     <div class="t-wrap"><table class="t"><thead><tr><th>Lift</th><th>Score</th><th>vs number</th><th>Target</th></tr></thead><tbody>${rows}</tbody></table></div>
     ${skipped.length ? `<p class="hint small">Skipped: ${skipped.join(', ')}</p>` : ''}
     <div style="margin-top:16px">${actions}</div>`;
+}
+/** One line that says what the session means, from the numbers only. No praise that isn't earned. */
+function verdictLine(st) {
+  const heavy = [...new Set(st.ch.filter((c) => c.type === 'heaviest').map((c) => c.liftId))];
+  const parts = [];
+  if (heavy.length) parts.push(`New heaviest on ${heavy.length === 1 ? esc(liftName(heavy[0])) : plural(heavy.length, 'lift')}.`);
+  if (st.targets && st.hits === st.targets) parts.push(`Every target hit. Your best moves up on ${plural(st.hits, 'lift')}.`);
+  else if (st.targets) parts.push(`${st.hits} of ${st.targets} targets hit. A miss holds your best: same target next time.`);
+  else if (st.held) parts.push('Held lifts only: no targets, no misses.');
+  if (st.behind.length) parts.push(`${plural(st.behind.length, 'lift')} behind ${st.behind.length === 1 ? 'its' : 'their'} number. Show up and beat it.`);
+  return parts.join(' ');
 }
 function paceHTML(pace) {
   if (!pace) return '';
@@ -1140,7 +1166,7 @@ function backupIdsSafe(data) {
 async function importBackup(file) {
   let data;
   try { data = JSON.parse(await file.text()); } catch { toast('That file isn\'t valid JSON.'); return; }
-  if (!data || data.app !== 'cbe-tracker' || !data.routine || !Array.isArray(data.sessions)) { toast('That isn\'t a CBE Tracker backup.'); return; }
+  if (!data || data.app !== 'cbe-tracker' || !data.routine || !Array.isArray(data.sessions)) { toast('That isn\'t a CBE backup.'); return; }
   if (!backupIdsSafe(data)) { toast('That backup has malformed IDs, so it wasn\'t imported.'); return; }
   const yes = await confirmSheet('Replace all data?', `This replaces everything on this device with the backup from ${data.exportedAt ? new Date(data.exportedAt).toLocaleString() : 'that file'} (${plural(data.sessions.length, 'session')}).`, 'Replace', true);
   if (!yes) return;
@@ -1194,12 +1220,15 @@ const ACT = {
     if (!c.s.done) {
       if (num(c.s.w) === null || !(num(c.s.r) > 0)) { toast('Enter weight and reps first'); return; }
       c.s.done = true;
-      if (navigator.vibrate) navigator.vibrate(12);
+      if (navigator.vibrate) navigator.vibrate(12); // a stronger pattern plays below if it's a career best
       if (c.kind === 'work') {
         const P = A.perLift[c.id];
         const res = L.chSession(P.ch, c.dl.work.map((s) => ({ ...s, w: num(s.w), r: num(s.r) })));
         const ev = res.events.find((e) => e.set === c.i);
-        if (ev) toast(ev.type === 'heaviest' ? `🏆 Career high: ${fw(ev.w)} × ${ev.r}, heaviest ever` : `🏆 Career high: ${ev.total} reps @ ${fw(ev.w)}, most ever`, { gold: true });
+        if (ev) {
+          celebrate(c.id, c.i, ev.type === 'heaviest');
+          toast(ev.type === 'heaviest' ? `🏆 Career best. ${fw(ev.w)} × ${ev.r}: the heaviest you've ever moved it.` : `🏆 Career best. ${ev.total} reps at ${fw(ev.w)}: more than ever.`, { gold: true });
+        }
       }
     } else c.s.done = false;
     saveDraftNow(); rerenderCard(c.id);

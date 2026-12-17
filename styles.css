@@ -110,7 +110,7 @@ body::before, .sheet::before {
 .badge.warn { border-color: var(--warn); color: var(--warn); background: var(--warn-soft); }
 .badge.gold { border-color: var(--gold); color: var(--gold); background: var(--gold-soft); }
 .badge.accent { border-color: var(--accent-line); color: var(--text); background: var(--accent-soft); }
-.star { color: var(--gold); margin-right: 4px; }
+.star { color: var(--accent-line); margin-right: 4px; } /* focus is a choice, not an achievement: purple, not gold */
 
 /* ---------------------------------------------------------------- cards */
 .card {
@@ -199,6 +199,19 @@ body::before, .sheet::before {
   z-index: 5;
 }
 .finish-bar > * { max-width: 536px; margin: 0 auto; display: flex; }
+
+/* ---------------------------------------------------------------- earned moments (gold is only for career bests and CBEs) */
+.stat.gold { border-color: var(--gold); background: var(--gold-soft); }
+.stat.gold .v { color: var(--gold); }
+.verdict { font-size: 16px; font-weight: 600; line-height: 1.35; margin: 2px 0 12px; color: var(--text); }
+@keyframes cbe-pop { 0% { box-shadow: inset 0 0 0 2px var(--gold), 0 0 0 0 rgba(232, 180, 58, 0.55); } 70% { box-shadow: inset 0 0 0 2px var(--gold), 0 0 0 14px rgba(232, 180, 58, 0); } 100% { box-shadow: inset 0 0 0 2px var(--gold), 0 0 0 0 rgba(232, 180, 58, 0); } }
+.set.pop { animation: cbe-pop 0.7s ease-out 2; }
+.set.pop .done-btn { animation: cbe-bump 0.35s ease-out; }
+@keyframes cbe-bump { 50% { transform: scale(1.18); } }
+.card.sweep { position: relative; overflow: hidden; }
+.card.sweep::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(105deg, transparent 35%, rgba(232, 180, 58, 0.28) 50%, transparent 65%); transform: translateX(-100%); animation: cbe-sweep 1.1s ease-out forwards; }
+@keyframes cbe-sweep { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) { .set.pop, .set.pop .done-btn, .card.sweep::after { animation: none !important; } .card.sweep::after { display: none; } }
 
 /* ---------------------------------------------------------------- tab bar */
 .tabbar {
