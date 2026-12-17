@@ -2,6 +2,7 @@
 // Node:    node tests.js
 // Browser: open tests.html (also linked from Settings in the app)
 import * as L from './logic.js';
+import * as D from './desk.js';
 
 const results = [];
 let current = '';
@@ -562,6 +563,96 @@ function mkSeasonState() {
   }
   return st;
 }
+
+
+// ================================================================= DESK HUB (desk.js) — payloads only; transport is in tests-desk.js
+function mkHubDb() {
+  const st = mkSeasonState();
+  st.routine.days = [{ id: 'chest', name: 'Chest', liftIds: ['fly', 'curl'] }, { id: 'back', name: 'Back', liftIds: ['mid'] }];
+  st.sessions.forEach((s) => { s.dayName = 'Chest'; s.bw = 201.5; s.note = 'PRIVATE-NOTE'; s.tags = ['sleep', 'stress']; });
+  st.settings = { bodyweight: 201.5, hubUrl: 'https://example.invalid:9443/SECRETPATH/', hubKey: 'SECRETKEY' };
+  st.meta = { setupDone: true, focus: { 0: ['curl'] } };
+  const today = L.addDays(st.sessions[st.sessions.length - 1].date, 1);
+  return { db: st, A: L.analyze(st, today) };
+}
+const FORBIDDEN = ['201.5', 'PRIVATE-NOTE', 'sleep', 'stress', 'SECRETPATH', 'SECRETKEY', 'example.invalid', 'effort', 'nearFailure', 'bodyweight', 'hubUrl', 'hubKey', 'tags', 'note'];
+
+test('desk: summary has the contract shape (next day, lifts best → target, last, split)', () => {
+  const { db, A } = mkHubDb();
+  const s = D.hubSummary(db, A, Date.parse('2026-12-17T11:30:00Z'));
+  eq(Object.keys(s).sort(), ['at', 'kind', 'last', 'next', 'split', 'v']);
+  eq([s.v, s.kind], [1, 'cbe']);
+  ok(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/.test(s.at), `at ${s.at}`);
+  eq(s.next.day, 'Back'); // last session was Chest
+  eq(s.split, ['Chest', 'Back']);
+  eq(s.last.day, 'Chest');
+  eq(s.next.lifts.length, 1);
+  const l = s.next.lifts[0];
+  eq(Object.keys(l).sort(), ['best', 'focus', 'n', 'step', 'target']);
+  eq(l.best, L.fmtSets(A.perLift.mid.baseline));
+  eq(l.target, L.fmtSets(A.perLift.mid.target.sets));
+  ok(['rep', 'move', 'hold', 'back'].includes(l.step));
+});
+test('desk: focus flag and step mapping', () => {
+  const { db, A } = mkHubDb();
+  db.sessions[db.sessions.length - 1].dayId = 'back'; // next = Chest
+  const s = D.hubSummary(db, A);
+  eq(s.next.day, 'Chest');
+  eq(s.next.lifts.map((x) => [x.n, x.focus]), [['fly', false], ['curl', true]]);
+  A.perLift.fly.target.kind = 'moveup'; A.perLift.curl.target.kind = 'stepback';
+  eq(D.hubSummary(db, A).next.lifts.map((x) => x.step), ['move', 'back']);
+  A.perLift.fly.target.kind = 'hold'; A.perLift.curl.target.kind = 'catchup';
+  eq(D.hubSummary(db, A).next.lifts.map((x) => x.step), ['hold', 'move']);
+});
+test('desk: caps (12 lifts, 40-char strings) and byte limit', () => {
+  const { db, A } = mkHubDb();
+  const long = 'X'.repeat(80);
+  const ids = [];
+  for (let i = 0; i < 20; i++) { const id = `l${i}`; ids.push(id); db.routine.lifts[id] = { ...db.routine.lifts.fly, id, name: long + i }; A.perLift[id] = A.perLift.fly; }
+  db.routine.days[1].liftIds = ids; db.routine.days[1].name = long;
+  const s = D.hubSummary(db, A);
+  eq(s.next.lifts.length, 12);
+  ok(s.next.lifts.every((x) => x.n.length <= 40 && x.best.length <= 40 && x.target.length <= 40));
+  ok(s.next.day.length <= 40 && s.split.every((x) => x.length <= 40));
+  const body = D.fitBody(s);
+  ok(body && new TextEncoder().encode(body).length <= D.MAX_BYTES, 'under 3,000 bytes');
+});
+test('desk: fitBody drops lifts rather than sending over 3,000 bytes', () => {
+  const big = { v: 1, kind: 'cbe', at: 'x', next: { day: 'D', lifts: Array.from({ length: 40 }, () => ({ n: 'é'.repeat(40), best: 'é'.repeat(40), target: 'é'.repeat(40), focus: true, step: 'rep' })) }, split: [] };
+  const body = D.fitBody(big);
+  ok(new TextEncoder().encode(body).length <= D.MAX_BYTES);
+  ok(JSON.parse(body).next.lifts.length < 40);
+});
+test('desk: summary and event never contain excluded fields (allowlist)', () => {
+  const { db, A } = mkHubDb();
+  const s = JSON.stringify(D.hubSummary(db, A));
+  const last = db.sessions[db.sessions.length - 1];
+  const e = JSON.stringify(D.buildEvent(last, A));
+  for (const bad of FORBIDDEN) { ok(!s.includes(bad), `summary leaks ${bad}`); ok(!e.includes(bad), `event leaks ${bad}`); }
+});
+test('desk: session event shape and counts', () => {
+  const { db, A } = mkHubDb();
+  const last = db.sessions[db.sessions.length - 1];
+  const e = D.buildEvent(last, A);
+  eq(Object.keys(e), ['v', 'kind', 'sessionId', 'date', 'day', 'hits', 'targets', 'newCbes']);
+  const st = A.sessionStats.find((x) => x.id === last.id);
+  eq([e.kind, e.sessionId, e.date, e.day, e.hits, e.targets], ['cbe_event', last.id, last.date, 'Chest', st.hits, st.targets]);
+  eq(e.newCbes, new Set(st.ch.filter((c) => c.type === 'heaviest').map((c) => c.liftId)).size);
+  const fake = { ...A, sessionStats: [{ id: last.id, hits: 3, targets: 3, ch: [{ type: 'reps', liftId: 'fly' }, { type: 'heaviest', liftId: 'curl' }, { type: 'heaviest', liftId: 'curl' }, { type: 'heaviest', liftId: 'mid' }] }] };
+  eq(D.buildEvent(last, fake).newCbes, 2, 'distinct lifts with a new heaviest set; rep records ignored');
+  eq(D.buildEvent({ ...last, id: 'bad id!' }, A), null);
+  eq(D.buildEvent({ ...last, id: 'x'.repeat(65) }, A), null);
+});
+test('desk: config is off unless https URL and key are both set; redaction strips both', () => {
+  eq(D.hubConfig({}), null);
+  eq(D.hubConfig({ hubUrl: 'https://h.example/t/' }), null);
+  eq(D.hubConfig({ hubKey: 'k' }), null);
+  eq(D.hubConfig({ hubUrl: 'http://h.example/t/', hubKey: 'k' }), null);
+  eq(D.hubConfig({ hubUrl: 'https://h.example/t', hubKey: 'k' }), { base: 'https://h.example/t/', key: 'k' });
+  eq(D.cleanHubUrl('  https://h.example:9443/abc  '), 'https://h.example:9443/abc/');
+  eq(D.cleanHubUrl('ftp://x'), '');
+  eq(D.redactSettings({ a: 1, hubUrl: 'u', hubKey: 'k' }), { a: 1 });
+});
 
 // ---------------------------------------------------------------- run + report
 export function report() {
