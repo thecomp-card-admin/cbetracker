@@ -439,6 +439,7 @@ function liftCard(id) {
       <div class="kv"><span class="k">Career high</span><span class="v">${esc(chText)}</span>${chSub ? `<span class="k">${esc(chSub)}</span>` : ''}</div>
       <div class="kv wide"><span class="k">Today's target</span><span class="v target">${esc(fs(dl.target))}${kindTag}</span></div>
     </div>
+    ${platesHTML(lf, dl.target)}
     ${suggestHTML(id)}
     <div class="sets">${rows.join('')}</div>
     <div class="lift-foot">
@@ -447,6 +448,19 @@ function liftCard(id) {
       <button class="btn" data-act="skip" data-id="${id}">Skip</button>
       <span class="live" id="live-${id}">${liveHTML(id)}</span>
     </div></section>`;
+}
+const myPlates = () => (db.settings && Array.isArray(db.settings.plates) && db.settings.plates.length ? db.settings.plates : L.DEFAULT_PLATES);
+/** Plate-loaded lifts: what to load on each side for each target weight. */
+function platesHTML(lf, sets) {
+  if (lf.equipment !== 'plate' || !sets || !sets.length) return '';
+  const ws = [...new Set(sets.map((s) => L.rw(Number(s.w))))].filter((w) => w > 0);
+  if (!ws.length) return '';
+  const parts = ws.map((w) => {
+    const r = L.platesFor(w, myPlates());
+    const txt = r.plates.length ? L.fmtPlates(r.plates) : '';
+    return `${ws.length > 1 ? `${fw(w)}: ` : ''}${txt || '–'}${r.rest ? ` <span class="warn-ink">(+${fw(r.rest)} short)</span>` : ''}`;
+  });
+  return `<div class="plates">Each side: ${parts.join(' · ')}</div>`;
 }
 function liveHTML(id) {
   const lf = lift(id), dl = db.draft.lifts[id], P = A.perLift[id];
@@ -1018,6 +1032,9 @@ function settingsView() {
       <p class="hint small">Starts when you tick a ramp or working set. It keeps time while the phone sleeps and alerts as soon as you look again.</p></div>
     <h3>Rules</h3>
     <button class="row-btn" data-act="set-page" data-p="rules"><span>CBE defaults<span class="sub">Season ${S.seasonWeeks} wk · number window ${S.numberWindow} · Behind after ${S.behindAfter} · slip ${S.effortSlipPoints} pts · gate ${eff(S.effortGate)}</span></span><span class="chev">›</span></button>
+    <h3>Plates</h3>
+    <div class="card"><p class="hint" style="margin-top:0">Plates your gym has. Plate-loaded lifts show what to put on each side.</p>
+      <div class="chips">${L.PLATE_SIZES.map((p) => `<button class="chip ${myPlates().includes(p) ? 'on' : ''}" data-act="plate-toggle" data-p="${p}" aria-pressed="${myPlates().includes(p)}">${fw(p)}</button>`).join('')}</div></div>
     <h3>Backup</h3>
     <div class="card"><p class="hint" style="margin-top:0">Last backup: <b>${lastExp}</b>. Your data lives only on this phone, so export regularly and keep the file in iCloud Drive, Google Drive, or email.</p>
       <div class="btn-row"><button class="btn primary" data-act="export">Export backup</button><button class="btn" data-act="import">Import backup</button></div>
@@ -1437,6 +1454,14 @@ const ACT = {
     await saveKV('routine'); await saveDraftNow(); recompute(); ui.form = null; ui.set = { page: 'lifts' }; render(); toast('Archived.');
   },
   async 'ef-unarchive'() { lift(ui.form.id).archived = false; ui.form.archived = false; await saveKV('routine'); recompute(); render(); toast('Unarchived. Add it to a day in Days & rotation.'); },
+  async 'plate-toggle'(el) {
+    const p = Number(el.dataset.p);
+    const cur = myPlates().slice();
+    const i = cur.indexOf(p);
+    if (i >= 0) { if (cur.length === 1) { toast('Keep at least one plate size'); return; } cur.splice(i, 1); } else cur.push(p);
+    db.settings.plates = cur.sort((a, b) => b - a);
+    await saveKV('settings'); render();
+  },
   'focus-toggle'(el) { toggleIn(ui.focusSel, el.dataset.id, 5); render(); },
   async 'focus-save'() { db.meta.focus = { ...(db.meta.focus || {}), [seasonIdx()]: ui.focusSel.slice(0, 5) }; ui.focusSel = null; await saveKV('meta'); ui.set = { page: null }; render(); toast('Focus lifts saved.'); },
   async 'rules-save'() {

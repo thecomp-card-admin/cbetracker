@@ -255,6 +255,10 @@ body.resting .wrap { padding-bottom: calc(var(--tabbar-h) + var(--safe-b) + 160p
 .toast .grow { flex: 1; }
 .toast.gold { border-color: var(--gold); }
 
+/* ---------------------------------------------------------------- plate math */
+.plates { font-size: 14px; color: var(--text-2); margin: -4px 0 8px; font-variant-numeric: tabular-nums; }
+.warn-ink { color: var(--warn); }
+
 /* ---------------------------------------------------------------- report / stats */
 .hero-row { display: grid; grid-template-columns: 1.4fr 1fr; gap: 10px; margin: 8px 0; }
 .stat { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; }
