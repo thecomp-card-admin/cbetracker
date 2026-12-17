@@ -1,8 +1,20 @@
-// app.js — UI for the CBE tracker. Plain JS, no framework, no network.
+// app.js — UI for the CBE tracker. Plain JS, no framework. No network unless the optional desk hub is set (desk.js).
 // All data lives in IndexedDB on this device (see store.js). Rules live in logic.js.
 import * as L from './logic.js';
 import { defaultRoutine, makeLift } from './routine.js';
 import * as store from './store.js';
+
+// Optional desk-hub link (desk.js). Loaded dynamically so a missing or broken desk.js can never stop the app booting.
+let desk = null;
+function deskCall(fn, ...args) {
+  try { if (desk && typeof desk[fn] === 'function') { const r = desk[fn](...args); if (r && r.catch) r.catch(() => {}); return r; } } catch { /* hub is optional */ }
+  return undefined;
+}
+import('./desk.js').then((m) => {
+  desk = m;
+  deskCall('init', { kvGet: store.kvGet, kvSet: store.kvSet });
+  if (db.meta && db.meta.setupDone && A) { deskCall('publishHub', db, A); deskCall('flushOutbox', db); }
+}).catch(() => { desk = null; });
 
 // ================================================================ utils
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -88,11 +100,14 @@ function saveDraftSoon() { clearTimeout(draftTimer); draftTimer = setTimeout(() 
 function saveDraftNow() { clearTimeout(draftTimer); return saveKV('draft'); }
 let setupTimer = null;
 function saveSetupSoon() { clearTimeout(setupTimer); setupTimer = setTimeout(() => { db.meta.setupDraft = ui.setup; saveKV('meta'); }, 400); }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && db.draft) saveDraftNow(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { if (db.draft) saveDraftNow(); deskCall('flushNow'); }
+});
 
 function recompute() {
   A = L.analyze({ settings: db.settings, routine: db.routine, sessions: db.sessions, events: db.events, meta: db.meta }, todayStr());
   if (JSON.stringify(A.seasons) !== JSON.stringify(db.meta.seasons || [])) { db.meta.seasons = A.seasons; saveKV('meta'); }
+  deskCall('publishHub', db, A);
 }
 
 // ================================================================ toast + sheet + confirm
@@ -193,7 +208,7 @@ function setupView() {
         <li>Pick up to 5 focus lifts for the season.</li>
         <li>Train. Each lift shows today's target, your number, and your career high.</li>
       </ol></div>
-      <p class="hint small">Everything stays on this phone. Nothing is uploaded anywhere.</p>
+      <p class="hint small">Everything stays on this phone. Nothing is uploaded unless you turn on the optional desk hub in Settings.</p>
       <button class="btn primary big" data-act="setup-step" data-step="1">Set up</button>
       <div class="btn-row"><button class="btn ghost" data-act="import">Restore from a backup</button></div>`;
   }
@@ -544,6 +559,7 @@ async function saveSession() {
   db.draft = null;
   await saveKV('draft');
   recompute();
+  deskCall('sendSessionEvent', db, A, session);
   ui.fin = null;
   ui.tab = 'today';
   render();
@@ -916,6 +932,7 @@ function settingsView() {
   if (p === 'focus') return focusPage();
   if (p === 'rules') return rulesPage();
   if (p === 'about') return aboutPage();
+  if (p === 'hub') return hubPage();
   const S = A.settings;
   const lastExp = db.meta.lastExportAt ? `${dLabel(db.meta.lastExportAt)} (${plural(L.daysBetween(db.meta.lastExportAt, todayStr()), 'day')} ago)` : 'never';
   const persist = db.meta.persist || 'unknown';
@@ -933,6 +950,8 @@ function settingsView() {
     <div class="card"><p class="hint" style="margin-top:0">Last backup: <b>${lastExp}</b>. Your data lives only on this phone, so export regularly and keep the file in iCloud Drive, Google Drive, or email.</p>
       <div class="btn-row"><button class="btn primary" data-act="export">Export backup</button><button class="btn" data-act="import">Import backup</button></div>
       <p class="hint small">Storage: ${persist === 'persistent' ? 'persistent ✓ (the browser won\'t clear it on its own)' : `${esc(persist)}`}${persist !== 'persistent' ? ' · <button class="link" data-act="persist">Request persistent storage</button>' : ''}</p></div>
+    <h3>Desk hub <span class="muted">optional</span></h3>
+    <button class="row-btn" data-act="set-page" data-p="hub"><span>Hub link<span class="sub" id="hub-sub">${hubConfigured() ? 'On' : 'Off'}</span></span><span class="chev">›</span></button>
     <h3>About</h3>
     <button class="row-btn" data-act="set-page" data-p="about"><span>How CBE works · version · self-tests</span><span class="chev">›</span></button>
     <h3>Danger zone</h3>
@@ -1087,6 +1106,36 @@ function rulesPage() {
     <div class="btn-row"><button class="btn primary big" data-act="rules-save">Save</button></div>
     <button class="link" data-act="rules-reset">Reset to defaults</button>`;
 }
+// ---------------------------------------------------------------- desk hub (optional)
+const hubConfigured = () => !!(db.settings && db.settings.hubUrl && db.settings.hubKey);
+function hubPage() {
+  const has = (k) => !!(db.settings && db.settings[k]);
+  // Saved values are never written back into the page: the URL holds a secret path and the key is a credential.
+  const field = (k, label, type, ph) => `<div class="field"><label for="hub-${k}">${label}</label>
+    ${has(k) ? `<div class="toggle-row"><span>Saved ✓</span><button class="btn sm" data-act="hub-clear" data-k="${k}">Clear</button></div>` : ''}
+    <input id="hub-${k}" class="input" type="${type}" autocomplete="off" autocapitalize="off" spellcheck="false" data-hub="${k}" placeholder="${has(k) ? 'Paste to replace' : ph}"></div>`;
+  return `${backBtn()}<h1>Desk hub</h1>
+    <p class="hint">Optional. Sends your next day's targets and a one-line result for each saved session to your own desk hub. Only lift names, set targets, dates, and counts are sent: never bodyweight, notes, effort answers, or context tags. Leave blank to keep it off.</p>
+    <div class="card">${field('hubUrl', 'Hub URL', 'url', 'https://…/')}${field('hubKey', 'App key', 'password', 'key')}
+      <div class="btn-row"><button class="btn primary" data-act="hub-save">Save</button></div>
+      <p class="hint small" id="hub-status">${hubConfigured() ? 'Status: checking…' : 'Status: off'}</p>
+      <p class="hint small">Stored only on this device. Backups never include the URL or key, so set them again after a restore on a new phone.</p></div>`;
+}
+async function showHubStatus() {
+  const el = document.getElementById('hub-status');
+  if (!el || !hubConfigured()) return;
+  const s = await deskCall('status', db.settings);
+  if (!s) { el.textContent = 'Status: on'; return; }
+  const t = s.lastTry;
+  const when = t ? new Date(t.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+  let msg = 'Status: on, nothing sent yet';
+  if (t && t.ok) msg = `Status: on · last sent ${when}`;
+  else if (t && t.code === 0) msg = `Status: on · offline at ${when}, will retry`;
+  else if (t && (t.code === 404 || t.code === 401 || t.code === 403)) msg = `Status: not accepted (${t.code}). Check the URL and key.`;
+  else if (t) msg = `Status: on · hub answered ${t.code} at ${when}`;
+  if (s.pending) msg += ` · ${plural(s.pending, 'session')} waiting`;
+  el.textContent = msg;
+}
 function aboutPage() {
   return `${backBtn()}<h1>How CBE works</h1>
     <div class="card"><p><b>Every session:</b> each lift's target is one small step past your best at your current weight. Hit it and your best moves up. Miss and your best holds, so the target repeats. After 3 misses in a row you get a step-back suggestion.</p>
@@ -1101,7 +1150,7 @@ function aboutPage() {
 
 // ================================================================ BACKUP
 async function exportBackup() {
-  const data = { app: 'cbe-tracker', schema: 1, exportedAt: new Date().toISOString(), settings: db.settings, routine: db.routine, events: db.events, meta: db.meta, draft: db.draft, sessions: db.sessions };
+  const data = { app: 'cbe-tracker', schema: 1, exportedAt: new Date().toISOString(), settings: redactHub(db.settings), routine: db.routine, events: db.events, meta: db.meta, draft: db.draft, sessions: db.sessions };
   const json = JSON.stringify(data, null, 1);
   const name = `cbe-backup-${todayStr()}.json`;
   let shared = false;
@@ -1125,6 +1174,8 @@ async function exportBackup() {
   toast(`Backup exported: ${name}`);
   render();
 }
+/** Settings without the hub URL (secret path) and key. Local copy so export works even if desk.js didn't load. */
+function redactHub(settings) { const out = { ...(settings || {}) }; delete out.hubUrl; delete out.hubKey; return out; }
 /** IDs end up in HTML attributes, so only accept plain slug/uuid characters from a file. */
 function backupIdsSafe(data) {
   const okId = (x) => typeof x === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(x);
@@ -1144,7 +1195,11 @@ async function importBackup(file) {
   if (!backupIdsSafe(data)) { toast('That backup has malformed IDs, so it wasn\'t imported.'); return; }
   const yes = await confirmSheet('Replace all data?', `This replaces everything on this device with the backup from ${data.exportedAt ? new Date(data.exportedAt).toLocaleString() : 'that file'} (${plural(data.sessions.length, 'session')}).`, 'Replace', true);
   if (!yes) return;
-  await store.replaceAll({ settings: data.settings || {}, routine: data.routine, events: data.events || [], meta: data.meta || {}, draft: data.draft || null, sessions: data.sessions });
+  // The hub link belongs to this device: keep it, and never take one from a file.
+  const settings = { ...redactHub(data.settings || {}) };
+  if (db.settings && db.settings.hubUrl) settings.hubUrl = db.settings.hubUrl;
+  if (db.settings && db.settings.hubKey) settings.hubKey = db.settings.hubKey;
+  await store.replaceAll({ settings, routine: data.routine, events: data.events || [], meta: data.meta || {}, draft: data.draft || null, sessions: data.sessions });
   await loadState();
   recompute();
   ui.tab = 'today'; ui.set = { page: null };
@@ -1315,6 +1370,23 @@ const ACT = {
     await saveKV('settings'); recompute(); ui.set = { page: null }; render(); toast('Rules saved.');
   },
   async 'rules-reset'() { ['seasonWeeks', 'numberWindow', 'behindAfter', 'effortSlipPoints', 'effortGate'].forEach((k) => { db.settings[k] = L.DEFAULT_SETTINGS[k]; }); await saveKV('settings'); recompute(); render(); toast('Defaults restored.'); },
+  async 'hub-save'() {
+    const urlIn = $('[data-hub="hubUrl"]'), keyIn = $('[data-hub="hubKey"]');
+    const rawUrl = urlIn ? urlIn.value.trim() : '', rawKey = keyIn ? keyIn.value.trim() : '';
+    if (rawUrl) {
+      const u = desk && desk.cleanHubUrl ? desk.cleanHubUrl(rawUrl) : (/^https:\/\/\S+$/i.test(rawUrl) ? (rawUrl.endsWith('/') ? rawUrl : `${rawUrl}/`) : '');
+      if (!u) { toast('The hub URL must start with https://'); return; }
+      db.settings.hubUrl = u;
+    }
+    if (rawKey) db.settings.hubKey = rawKey;
+    await saveKV('settings'); recompute(); render(); setTimeout(showHubStatus, 0);
+    toast(hubConfigured() ? 'Hub link on.' : 'Saved. The hub link stays off until both fields are set.');
+  },
+  async 'hub-clear'(el) {
+    delete db.settings[el.dataset.k];
+    await saveKV('settings'); recompute(); render();
+    toast(el.dataset.k === 'hubUrl' ? 'Hub URL cleared. Hub link off.' : 'App key cleared. Hub link off.');
+  },
   export() { exportBackup(); },
   import() { $('#import-file').click(); },
   async persist() { db.meta.persist = await store.requestPersist(); await saveKV('meta'); render(); toast(db.meta.persist === 'persistent' ? 'Storage is now persistent.' : 'The browser kept best-effort storage. Install to the home screen and back up regularly.'); },
@@ -1478,6 +1550,7 @@ document.addEventListener('click', (e) => {
   e.preventDefault();
   Promise.resolve(fn(el, e)).catch((err) => toast(`Something went wrong: ${err.message || err}`));
   if (el.dataset.act === 'set-page' && el.dataset.p === 'about') setTimeout(showVersion, 0);
+  if (el.dataset.act === 'set-page' && el.dataset.p === 'hub') setTimeout(showHubStatus, 0);
 });
 document.addEventListener('input', onInput);
 document.addEventListener('change', (e) => { onChange(e).catch((err) => toast(`Something went wrong: ${err.message || err}`)); });

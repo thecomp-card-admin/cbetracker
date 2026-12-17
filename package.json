@@ -2,5 +2,7 @@
   "name": "cbe-tracker",
   "private": true,
   "type": "module",
-  "scripts": { "test": "node tests.js" }
+  "scripts": {
+    "test": "node tests.js && node tests-desk.js"
+  }
 }

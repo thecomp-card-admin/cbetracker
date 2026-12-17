@@ -16,15 +16,17 @@ The app is plain HTML, CSS, and JavaScript with no build step, framework, or CDN
 | `logic.js` | Every progression and CBE rule. Pure functions with no DOM access. |
 | `routine.js` | Default routine: lifts, sets, rep ranges, and increments, with no weights |
 | `store.js` | IndexedDB storage |
+| `desk.js` | Optional desk-hub link (off by default; see below) |
 | `sw.js`, `manifest.webmanifest`, `*.png` | Offline cache, install metadata, and icons |
 | `tests.js`, `tests.html` | Rule tests |
+| `tests-desk.js` | Desk-hub transport tests (Node only) |
 
 ## Tests
 
 Nothing needs to be installed.
 
 - **In a browser:** open `tests.html` on the deployed site. The app links to it from **Settings → About → Run self-tests**, and it works offline.
-- **With Node 18+:** run `node tests.js`.
+- **With Node 18+:** run `node tests.js` and `node tests-desk.js` (or `npm test`).
 
 ## Deploy (GitHub Pages)
 
@@ -37,6 +39,15 @@ All paths are relative, so the site works from any repo name.
 ## Shipping an update
 
 Change `VERSION` in `sw.js` (for example `cbe-v1.0.1`) and upload the changed files. On the next launch, phones install the new version in the background and reload once. If you skip the version bump, phones keep serving the old cached files.
+
+## Desk hub (optional)
+
+**Settings → Desk hub** takes a Hub URL and an app key. With both set, the app sends two small JSON payloads to your own hub:
+
+- `api/in/cbe`: the next day's lifts (name, best → target, focus flag, step type), the last session's date and day, and the split. Sent 1.5 s after a change, only when it changed.
+- `api/in/cbe_event`: one line per saved session: id, date, day, targets hit, targets, new heaviest sets.
+
+Nothing else leaves the phone: no bodyweight, notes, effort answers, or context tags. The URL and key stay on the device and are left out of backups. Leave either field blank and the app makes no network requests. If the hub is down or you're offline, the app works as normal and retries on the next change or launch.
 
 ## Your data
 
