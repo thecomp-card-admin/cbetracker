@@ -940,11 +940,11 @@ function settingsView() {
     <h3>You</h3>
     <div class="card"><div class="field"><label for="bw">Bodyweight (lb)</label><input id="bw" class="input" inputmode="decimal" data-setting="bodyweight" value="${esc(db.settings.bodyweight ?? '')}" placeholder="optional"></div>
       <p class="hint small">Scores bodyweight lifts (load = bodyweight + added). Saved with each session; stays on this device.</p></div>
+    <h3>Rules</h3>
+    <button class="row-btn" data-act="set-page" data-p="rules"><span>CBE defaults<span class="sub">Season ${S.seasonWeeks} wk · number window ${S.numberWindow} · Behind after ${S.behindAfter} · slip ${S.effortSlipPoints} pts · gate ${eff(S.effortGate)}</span></span><span class="chev">›</span></button>
     <h3>Plates</h3>
     <div class="card"><p class="hint" style="margin-top:0">Plates your gym has. Plate-loaded lifts show what to put on each side.</p>
       <div class="chips">${L.PLATE_SIZES.map((p) => `<button class="chip ${myPlates().includes(p) ? 'on' : ''}" data-act="plate-toggle" data-p="${p}" aria-pressed="${myPlates().includes(p)}">${fw(p)}</button>`).join('')}</div></div>
-    <h3>Rules</h3>
-    <button class="row-btn" data-act="set-page" data-p="rules"><span>CBE defaults<span class="sub">Season ${S.seasonWeeks} wk · number window ${S.numberWindow} · Behind after ${S.behindAfter} · slip ${S.effortSlipPoints} pts · gate ${eff(S.effortGate)}</span></span><span class="chev">›</span></button>
     <h3>Backup</h3>
     <div class="card"><p class="hint" style="margin-top:0">Last backup: <b>${lastExp}</b>. Your data lives only on this phone, so export regularly and keep the file in iCloud Drive, Google Drive, or email.</p>
       <div class="btn-row"><button class="btn primary" data-act="export">Export backup</button><button class="btn" data-act="import">Import backup</button></div>
@@ -1317,6 +1317,14 @@ const ACT = {
     await saveKV('routine'); await saveDraftNow(); recompute(); ui.form = null; ui.set = { page: 'lifts' }; render(); toast('Archived.');
   },
   async 'ef-unarchive'() { lift(ui.form.id).archived = false; ui.form.archived = false; await saveKV('routine'); recompute(); render(); toast('Unarchived. Add it to a day in Days & rotation.'); },
+  async 'plate-toggle'(el) {
+    const p = Number(el.dataset.p);
+    const cur = myPlates().slice();
+    const i = cur.indexOf(p);
+    if (i >= 0) { if (cur.length === 1) { toast('Keep at least one plate size'); return; } cur.splice(i, 1); } else cur.push(p);
+    db.settings.plates = cur.sort((a, b) => b - a);
+    await saveKV('settings'); render();
+  },
   'focus-toggle'(el) { toggleIn(ui.focusSel, el.dataset.id, 5); render(); },
   async 'focus-save'() { db.meta.focus = { ...(db.meta.focus || {}), [seasonIdx()]: ui.focusSel.slice(0, 5) }; ui.focusSel = null; await saveKV('meta'); ui.set = { page: null }; render(); toast('Focus lifts saved.'); },
   async 'rules-save'() {
@@ -1331,14 +1339,6 @@ const ACT = {
     await saveKV('settings'); recompute(); ui.set = { page: null }; render(); toast('Rules saved.');
   },
   async 'rules-reset'() { ['seasonWeeks', 'numberWindow', 'behindAfter', 'effortSlipPoints', 'effortGate'].forEach((k) => { db.settings[k] = L.DEFAULT_SETTINGS[k]; }); await saveKV('settings'); recompute(); render(); toast('Defaults restored.'); },
-  async 'plate-toggle'(el) {
-    const p = Number(el.dataset.p);
-    const cur = myPlates().slice();
-    const i = cur.indexOf(p);
-    if (i >= 0) { if (cur.length === 1) { toast('Keep at least one plate size'); return; } cur.splice(i, 1); } else cur.push(p);
-    db.settings.plates = cur.sort((a, b) => b - a);
-    await saveKV('settings'); render();
-  },
   export() { exportBackup(); },
   import() { $('#import-file').click(); },
   async persist() { db.meta.persist = await store.requestPersist(); await saveKV('meta'); render(); toast(db.meta.persist === 'persistent' ? 'Storage is now persistent.' : 'The browser kept best-effort storage. Install to the home screen and back up regularly.'); },

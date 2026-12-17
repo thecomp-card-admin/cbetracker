@@ -200,10 +200,6 @@ body::before, .sheet::before {
 }
 .finish-bar > * { max-width: 536px; margin: 0 auto; display: flex; }
 
-/* ---------------------------------------------------------------- plate math */
-.plates { display: block; font-size: 13px; color: var(--text-2); margin-top: 2px; font-variant-numeric: tabular-nums; }
-.warn-ink { color: var(--warn); }
-
 /* ---------------------------------------------------------------- tab bar */
 .tabbar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 6;
@@ -238,6 +234,10 @@ body::before, .sheet::before {
 }
 .toast .grow { flex: 1; }
 .toast.gold { border-color: var(--gold); }
+
+/* ---------------------------------------------------------------- plate math */
+.plates { display: block; font-size: 13px; color: var(--text-2); margin-top: 2px; font-variant-numeric: tabular-nums; }
+.warn-ink { color: var(--warn); }
 
 /* ---------------------------------------------------------------- report / stats */
 .hero-row { display: grid; grid-template-columns: 1.4fr 1fr; gap: 10px; margin: 8px 0; }
