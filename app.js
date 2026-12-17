@@ -1220,7 +1220,7 @@ const ACT = {
     if (!c.s.done) {
       if (num(c.s.w) === null || !(num(c.s.r) > 0)) { toast('Enter weight and reps first'); return; }
       c.s.done = true;
-      if (navigator.vibrate) navigator.vibrate(12); // a stronger pattern plays below if it's a career best
+      if (navigator.vibrate) navigator.vibrate(12);
       if (c.kind === 'work') {
         const P = A.perLift[c.id];
         const res = L.chSession(P.ch, c.dl.work.map((s) => ({ ...s, w: num(s.w), r: num(s.r) })));
