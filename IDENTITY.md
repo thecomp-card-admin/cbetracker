@@ -3,7 +3,9 @@
 **Name:** CBE: Career Best Effort. Home screen: **CBE**.
 The acronym was already the home-screen name and the program's name; "Tracker" said nothing. The full name says the promise.
 
-**Mark:** the existing icon stays: a white CBE wordmark over a gold stair-step arrow on near-black. One step at a time, always up. It already fits the system below, so it isn't redrawn.
+**Mark (v2):** three steps up. The two grey steps are where you've been, the gold step is your career best, and the purple bracket floating above it is the next step: today's target. The mark is the whole program in one picture, and it uses the colour rules below (gold = earned, purple = the effort you're about to make). The app icon sets the mark over the CBE wordmark on a near-black field with a faint purple glow. Source: the `markSVG()` helper in `app.js` and the PNG icons.
+
+**Type:** Barlow Condensed (SIL OFL, self-hosted in `fonts/`, no CDN) for numbers, names, titles and stamps: box-score type, tall and tight, so a target like `65 × 10/10` reads from arm's length. Body copy stays on the system font.
 
 ## Palette and what each colour means
 
@@ -17,6 +19,15 @@ The acronym was already the home-screen name and the program's name; "Tracker" s
 | `--muted` | #9c9a93 | secondary text (4.5:1 on every surface) |
 
 Rule: **gold is earned.** If it shows up for something routine, it stops meaning anything. So the focus star moved from gold to purple (focus is a choice, not an achievement), and the gold "Career bests" tile, the card sweep and the haptic burst fire only for a new heaviest set. Rep records still get the 🏆 and a gold row outline, because they are real, but they happen on most hit days.
+
+## Career: who you are as a lifter
+
+The Career tab is the lifter's identity, built only from logged numbers (`career.js`, pure and tested).
+
+- **Player card:** name, rank, signature lift (biggest number growth since the seed), sessions, career bests, targets hit, season CBEs. The frame is grey for a Rookie, purple for a Starter, and **gold foil only once a season CBE is won**. Share it as an image (drawn on a canvas on the phone; nothing is uploaded).
+- **Rank ladder:** Rookie → Starter (finish a season) → All-Star (1 season CBE) → MVP (3) → Hall of Fame (6). Ranks follow the CBE program's own yardstick, so they can't be farmed.
+- **Badges:** 14, each with the date it was earned; locked ones show exactly what earns them. No XP, no streak-for-opening-the-app.
+- **Career line:** one row per season, like the back of a card: sessions, hit rate, career bests, change vs the bar, CBE.
 
 ## Voice
 
@@ -36,7 +47,9 @@ Riley's ethos, without quoting him: effort you can see in the numbers, no excuse
 | Set ticked | light tap haptic; rest timer starts (if on) |
 | Set beats a rep record | 🏆 on the button, gold outline pulses twice, short haptic, gold toast |
 | Set is a new heaviest | all of the above plus a gold sweep across the card and a longer haptic |
-| Session saved | one-line verdict at the top of the report card, from the numbers |
-| Season CBE | season-end sheet (unchanged) |
+| Lift finished | the card folds to one line with a stamp: TARGET HIT (green), BEST HOLDS (amber), plus 🏆 CAREER BEST in gold; the next lift scrolls up |
+| Every lift finished | the Finish button pulses |
+| Session saved | "Final" sheet: the rating counts up, stamps for targets / career bests / effort, the verdict, then anything earned today (badges, rank-up). Confetti only when something was earned |
+| Season CBE | season-end sheet adds a gold banner with the rank and a Share button |
 
 Motion respects "Reduce motion".
