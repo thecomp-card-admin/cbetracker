@@ -524,46 +524,6 @@ test('formatting: grouped sets', () => {
   eq(L.fmtSets(sets(57.5, [10, 10, 9])), '57.5 × 10/10/9');
 });
 
-// ---------------------------------------------------------------- state builders for analyze tests
-function mkState() {
-  const lifts = {
-    fly: mkLift('fly', 'machine', 3, 100, [10, 10, 10]),
-    curl: mkLift('curl', 'dumbbell', 3, 15, [10, 10, 10]),
-    mid: mkLift('mid', 'cable', 2, 12.5, [10, 10]),
-    row: mkLift('row', 'plate', 3, 55, [10, 10, 10]),
-  };
-  return { settings: {}, routine: { days: [], lifts }, sessions: [], events: [], meta: {} };
-}
-function entry(liftId, reps, w, target, extra = {}) {
-  return { liftId, status: 'done', held: false, target, prescribed: target.length, work: done(w, reps), ramp: [], drop: [], ...extra };
-}
-function mkSession(id, date, lifts, extra = {}) {
-  return { id, date, finishedAt: Date.parse(date + 'T12:00:00Z'), dayId: 'chest', tags: [], note: '', bw: null,
-    effort: { clean: true, nearFailure: true, attempted: true }, lifts, ...extra };
-}
-/** ~4 months of plausible sessions for fly, curl, mid with targets taken from replay. */
-function mkSeasonState() {
-  const st = mkState();
-  delete st.routine.lifts.row;
-  const ids = ['fly', 'curl', 'mid'];
-  for (let i = 0; i < 14; i++) {
-    const date = L.addDays('2026-10-05', i * 9);
-    const A = L.analyze(st, date);
-    const lifts = ids.map((id) => {
-      const tgt = A.perLift[id].target.sets;
-      const miss = i % 5 === 3;
-      const reps = tgt.map((t, k) => (miss && k === 0 ? t.r - 2 : t.r));
-      return { liftId: id, status: 'done', held: false, target: tgt, prescribed: tgt.length,
-        work: tgt.map((t, k) => ({ w: t.w, r: reps[k], done: true })), ramp: [], drop: [] };
-    });
-    st.sessions.push(mkSession(`m${i}`, date, lifts, {
-      effort: { clean: true, nearFailure: i % 4 !== 0, attempted: true },
-    }));
-  }
-  return st;
-}
-
-
 // ================================================================= INVARIANTS (seeded random histories)
 // Each run replays a few hundred random lifts and logs through the real rules and checks properties that
 // must hold for any history. Seeded, so a failure is reproducible: the message names the seed.
@@ -692,6 +652,45 @@ test('compat: an old saved state with missing optional fields still analyzes', (
   const A = L.analyze({ ...st, settings: undefined, meta: undefined }, '2027-03-01');
   ok(A.sessionStats.length === st.sessions.length && Object.keys(A.perLift).length === 3);
 });
+
+// ---------------------------------------------------------------- state builders for analyze tests
+function mkState() {
+  const lifts = {
+    fly: mkLift('fly', 'machine', 3, 100, [10, 10, 10]),
+    curl: mkLift('curl', 'dumbbell', 3, 15, [10, 10, 10]),
+    mid: mkLift('mid', 'cable', 2, 12.5, [10, 10]),
+    row: mkLift('row', 'plate', 3, 55, [10, 10, 10]),
+  };
+  return { settings: {}, routine: { days: [], lifts }, sessions: [], events: [], meta: {} };
+}
+function entry(liftId, reps, w, target, extra = {}) {
+  return { liftId, status: 'done', held: false, target, prescribed: target.length, work: done(w, reps), ramp: [], drop: [], ...extra };
+}
+function mkSession(id, date, lifts, extra = {}) {
+  return { id, date, finishedAt: Date.parse(date + 'T12:00:00Z'), dayId: 'chest', tags: [], note: '', bw: null,
+    effort: { clean: true, nearFailure: true, attempted: true }, lifts, ...extra };
+}
+/** ~4 months of plausible sessions for fly, curl, mid with targets taken from replay. */
+function mkSeasonState() {
+  const st = mkState();
+  delete st.routine.lifts.row;
+  const ids = ['fly', 'curl', 'mid'];
+  for (let i = 0; i < 14; i++) {
+    const date = L.addDays('2026-10-05', i * 9);
+    const A = L.analyze(st, date);
+    const lifts = ids.map((id) => {
+      const tgt = A.perLift[id].target.sets;
+      const miss = i % 5 === 3;
+      const reps = tgt.map((t, k) => (miss && k === 0 ? t.r - 2 : t.r));
+      return { liftId: id, status: 'done', held: false, target: tgt, prescribed: tgt.length,
+        work: tgt.map((t, k) => ({ w: t.w, r: reps[k], done: true })), ramp: [], drop: [] };
+    });
+    st.sessions.push(mkSession(`m${i}`, date, lifts, {
+      effort: { clean: true, nearFailure: i % 4 !== 0, attempted: true },
+    }));
+  }
+  return st;
+}
 
 // ---------------------------------------------------------------- run + report
 export function report() {
