@@ -462,6 +462,7 @@ function seasonChip() {
 /** Sets and targets done so far today, for the progress bar. */
 function dayProgress() {
   const d = db.draft;
+  if (!d || !dayById(d.dayId)) return { lifts: 0, sets: 0, done: 0, hit: 0, complete: 0 };
   const ids = dayById(d.dayId).liftIds.filter((id) => d.lifts[id] && !d.lifts[id].skipped);
   let sets = 0, done = 0, hit = 0, complete = 0;
   ids.forEach((id) => {
@@ -655,6 +656,7 @@ function celebrate(id, i, big) {
 }
 /** One-hand flow: after a set, bring the next set (or the next lift) into view. */
 function goNext(id, liftDone) {
+  if (!db.draft || !db.draft.lifts[id] || ui.tab !== 'today' || ui.sheet) return; // the session may have been saved in the meantime
   const smooth = reduceMotion() ? 'auto' : 'smooth';
   const visible = (el) => { const r = el.getBoundingClientRect(); const bottom = window.innerHeight - (document.body.classList.contains('resting') ? 230 : 160); return r.top >= 60 && r.bottom <= bottom; };
   if (!liftDone) {
