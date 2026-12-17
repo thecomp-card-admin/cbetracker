@@ -200,6 +200,26 @@ body::before, .sheet::before {
 }
 .finish-bar > * { max-width: 536px; margin: 0 auto; display: flex; }
 
+/* ---------------------------------------------------------------- rest timer */
+.restbar {
+  position: fixed; left: 12px; right: 12px; bottom: calc(var(--tabbar-h) + var(--safe-b) + 74px); z-index: 7;
+  max-width: 536px; margin: 0 auto;
+}
+.rest-inner {
+  position: relative; overflow: hidden; display: flex; align-items: center; gap: 8px;
+  background: var(--surface-2); border: 1px solid var(--accent-line); border-radius: 12px; padding: 8px 10px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
+}
+.rest-inner.go { border-color: var(--good); background: var(--good-soft); }
+.rest-fill { position: absolute; inset: 0; background: var(--accent-soft); transform-origin: left; transform: scaleX(0); transition: transform 0.25s linear; pointer-events: none; }
+.rest-inner.go .rest-fill { background: transparent; }
+.rest-label { position: relative; font-weight: 600; color: var(--text-2); }
+.rest-inner.go .rest-label { color: var(--good-ink); }
+.rest-time { position: relative; flex: 1; font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.rest-inner .btn { position: relative; }
+body.resting .toast { bottom: calc(var(--tabbar-h) + var(--safe-b) + 138px); }
+body.resting .wrap { padding-bottom: calc(var(--tabbar-h) + var(--safe-b) + 160px); }
+
 /* ---------------------------------------------------------------- tab bar */
 .tabbar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 6;

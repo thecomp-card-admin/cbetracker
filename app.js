@@ -502,6 +502,74 @@ function syncRow(row, s) {
   });
 }
 
+// ================================================================ REST TIMER
+// Starts when a ramp or working set is marked done. Lives in the draft (end time, not a countdown), so it
+// survives a reload or the phone sleeping; the alert fires as soon as the app is looked at again.
+const REST_CHOICES = [0, 45, 60, 90, 120, 150, 180, 240, 300];
+const restSec = () => { const v = db.settings ? db.settings.restSec : undefined; return Number.isFinite(v) && v >= 0 ? v : 90; };
+const restSound = () => !(db.settings && db.settings.restSound === false);
+let restTick = null;
+let audioCtx = null;
+function unlockAudio() {
+  try {
+    if (!restSound()) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    if (!audioCtx) audioCtx = new AC();
+    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+  } catch { audioCtx = null; }
+}
+function beep() {
+  try {
+    if (!audioCtx || !restSound()) return;
+    const t0 = audioCtx.currentTime;
+    [0, 0.22].forEach((dt) => {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.type = 'sine'; o.frequency.value = 880;
+      g.gain.setValueAtTime(0.0001, t0 + dt); g.gain.exponentialRampToValueAtTime(0.25, t0 + dt + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dt + 0.16);
+      o.connect(g); g.connect(audioCtx.destination); o.start(t0 + dt); o.stop(t0 + dt + 0.18);
+    });
+  } catch { /* sound is a bonus */ }
+}
+function startRest() {
+  const sec = restSec();
+  if (!sec || !db.draft) return;
+  db.draft.rest = { end: Date.now() + sec * 1000, total: sec * 1000, fired: false };
+  unlockAudio();
+  showRest();
+}
+function stopRest() { if (db.draft && db.draft.rest) { db.draft.rest = null; saveDraftSoon(); } hideRest(); }
+function showRest() { clearInterval(restTick); restTick = setInterval(paintRest, 250); paintRest(); }
+function hideRest() {
+  clearInterval(restTick); restTick = null;
+  const el = $('#rest'); if (el) { el.hidden = true; el.innerHTML = ''; el.dataset.state = ''; }
+  document.body.classList.remove('resting');
+}
+const clock = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${pad2(s % 60)}`; };
+function paintRest() {
+  const r = db.draft && db.draft.rest;
+  const el = $('#rest');
+  if (!r || !el) { hideRest(); return; }
+  const left = r.end - Date.now();
+  if (left <= -30000) { stopRest(); return; } // the "go" state lingers 30 s, then clears itself
+  const go = left <= 0;
+  if (go && !r.fired) { r.fired = true; saveDraftSoon(); if (navigator.vibrate) navigator.vibrate([180, 80, 180]); beep(); }
+  const state = go ? 'go' : 'rest';
+  if (el.dataset.state !== state) {
+    el.dataset.state = state;
+    el.innerHTML = `<div class="rest-inner ${go ? 'go' : ''}"><div class="rest-fill" aria-hidden="true"></div>
+      <span class="rest-label">${go ? 'Rest done. Next set.' : 'Rest'}</span><span class="rest-time" role="timer">${go ? '' : clock(left)}</span>
+      ${go ? '' : '<button class="btn sm" data-act="rest-adj" data-d="-15" aria-label="15 seconds less">−15</button><button class="btn sm" data-act="rest-adj" data-d="15" aria-label="15 seconds more">+15</button>'}
+      <button class="btn sm" data-act="rest-skip">${go ? 'OK' : 'Skip'}</button></div>`;
+    el.setAttribute('aria-label', go ? 'Rest done' : 'Rest timer');
+    el.hidden = false;
+    document.body.classList.add('resting');
+  }
+  const t = el.querySelector('.rest-time'); if (t && !go) t.textContent = clock(left);
+  const f = el.querySelector('.rest-fill'); if (f) f.style.transform = `scaleX(${go ? 1 : Math.min(1, Math.max(0, 1 - left / r.total))})`;
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && db.draft && db.draft.rest) showRest(); });
+
 // ================================================================ FINISH + SAVE
 function everyTargetHit() {
   const d = db.draft;
@@ -944,6 +1012,10 @@ function settingsView() {
     <h3>You</h3>
     <div class="card"><div class="field"><label for="bw">Bodyweight (lb)</label><input id="bw" class="input" inputmode="decimal" data-setting="bodyweight" value="${esc(db.settings.bodyweight ?? '')}" placeholder="optional"></div>
       <p class="hint small">Scores bodyweight lifts (load = bodyweight + added). Saved with each session; stays on this device.</p></div>
+    <h3>Gym</h3>
+    <div class="card"><div class="field"><label for="rest-sec">Rest timer</label><select id="rest-sec" class="input" data-setting="restSec">${REST_CHOICES.map((v) => `<option value="${v}" ${restSec() === v ? 'selected' : ''}>${v ? `${clock(v * 1000)} after each set` : 'Off'}</option>`).join('')}</select></div>
+      <div class="toggle-row"><span>Sound when rest is up <span class="muted small">(phone must be unmuted)</span></span><button class="switch ${restSound() ? 'on' : ''}" data-act="rest-sound" aria-pressed="${restSound()}" aria-label="Rest timer sound"></button></div>
+      <p class="hint small">Starts when you tick a ramp or working set. It keeps time while the phone sleeps and alerts as soon as you look again.</p></div>
     <h3>Rules</h3>
     <button class="row-btn" data-act="set-page" data-p="rules"><span>CBE defaults<span class="sub">Season ${S.seasonWeeks} wk · number window ${S.numberWindow} · Behind after ${S.behindAfter} · slip ${S.effortSlipPoints} pts · gate ${eff(S.effortGate)}</span></span><span class="chev">›</span></button>
     <h3>Backup</h3>
@@ -1250,6 +1322,7 @@ const ACT = {
       if (num(c.s.w) === null || !(num(c.s.r) > 0)) { toast('Enter weight and reps first'); return; }
       c.s.done = true;
       if (navigator.vibrate) navigator.vibrate(12);
+      if (c.kind === 'work' || c.kind === 'ramp') startRest();
       if (c.kind === 'work') {
         const P = A.perLift[c.id];
         const res = L.chSession(P.ch, c.dl.work.map((s) => ({ ...s, w: num(s.w), r: num(s.r) })));
@@ -1259,6 +1332,14 @@ const ACT = {
     } else c.s.done = false;
     saveDraftNow(); rerenderCard(c.id);
   },
+  'rest-adj'(el) {
+    const r = db.draft && db.draft.rest; if (!r) return;
+    const d = +el.dataset.d * 1000;
+    r.end = Math.max(Date.now() + 1000, r.end + d); r.total = Math.max(1000, r.total + d);
+    saveDraftSoon(); paintRest();
+  },
+  'rest-skip'() { stopRest(); },
+  async 'rest-sound'() { db.settings.restSound = !restSound(); await saveKV('settings'); render(); },
   'add-set'(el) { const dl = db.draft.lifts[el.dataset.id]; const last = dl.work[dl.work.length - 1] || { w: 0, r: 10 }; dl.work.push({ w: last.w, r: last.r, done: false }); saveDraftNow(); rerenderCard(el.dataset.id); },
   'remove-set'(el) { const dl = db.draft.lifts[el.dataset.id]; if (dl.work.length > dl.prescribed) dl.work.pop(); saveDraftNow(); rerenderCard(el.dataset.id); },
   skip(el) { const dl = db.draft.lifts[el.dataset.id]; dl.skipped = !dl.skipped; saveDraftNow(); rerenderCard(el.dataset.id); },
@@ -1468,6 +1549,12 @@ async function onChange(e) {
     Object.assign(ui.form, { equipment: t.value, repMin: d.repMin, repMax: d.repMax, increment: d.increment });
     render(); return;
   }
+  if (t.dataset.setting === 'restSec') {
+    const v = parseInt(t.value, 10);
+    db.settings.restSec = REST_CHOICES.includes(v) ? v : 90;
+    await saveKV('settings'); if (!db.settings.restSec) stopRest();
+    toast(db.settings.restSec ? `Rest timer: ${clock(db.settings.restSec * 1000)}` : 'Rest timer off'); return;
+  }
   if (t.dataset.setting === 'bodyweight') {
     const v = num(t.value);
     db.settings.bodyweight = v !== null && v > 0 ? v : null;
@@ -1538,6 +1625,7 @@ async function boot() {
   }
   recompute();
   render();
+  if (db.draft && db.draft.rest) showRest();
   launchChecks();
   registerSW();
 }
