@@ -1,7 +1,8 @@
 // app.js — UI for the CBE tracker. Plain JS, no framework. No network unless the optional desk hub is set (desk.js).
 // All data lives in IndexedDB on this device (see store.js). Rules live in logic.js.
 import * as L from './logic.js';
-import { defaultRoutine, makeLift } from './routine.js';
+import { defaultRoutine, makeLift, TEMPLATES, routineFromTemplate, liftIdFor } from './routine.js';
+import * as C from './career.js';
 import * as store from './store.js';
 
 // Optional desk-hub link (desk.js). Loaded dynamically so a missing or broken desk.js can never stop the app booting.
@@ -31,6 +32,8 @@ const num = (v) => { if (v === null || v === undefined || v === '') return null;
 const deep = (o) => JSON.parse(JSON.stringify(o));
 const fw = L.fmtW;
 const fs = L.fmtSets;
+/** Sets for display: bodyweight lifts read "BW × 10/9" and "BW+10 × 6" instead of a bare added weight. */
+const fsl = (lf, sets) => (lf && lf.bodyweight ? fs(sets).split(' · ').map((g) => g.replace(/^(-?[\d.]+) ×/, (m, w) => (Number(w) === 0 ? 'BW ×' : `BW+${w} ×`))).join(' · ') : fs(sets));
 const wKey = (w) => String(L.rw(Number(w)));
 const maxW = (sets) => (sets && sets.length ? Math.max(...sets.map((s) => Number(s.w))) : 0);
 function dLabel(d, long = false) {
@@ -42,7 +45,7 @@ function monthLabel(key) {
   const [y, m] = key.split('-').map(Number);
   return new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
 }
-const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const plural = (n, w) => `${n} ${n === 1 ? w : /(s|x|ch|sh)$/.test(w) ? `${w}es` : `${w}s`}`;
 const isStandalone = () => (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
@@ -89,6 +92,14 @@ function orderedLiftIds(ids) {
 }
 const liftName = (id) => (lift(id) ? lift(id).name : id);
 const starName = (id) => `${focusNow().includes(id) ? '<span class="star" aria-label="Focus lift">★</span>' : ''}${esc(liftName(id))}`;
+/** The CBE mark: three steps up, the top one gold (your best), the purple bracket above it (the next step). */
+const markSVG = (cls = 'mark') => `<svg class="${cls}" viewBox="0 0 312 288" aria-hidden="true"><rect x="0" y="192" width="96" height="96" rx="14" fill="currentColor" fill-opacity=".32"/><rect x="108" y="118" width="96" height="170" rx="14" fill="currentColor" fill-opacity=".62"/><rect x="216" y="44" width="96" height="244" rx="14" fill="var(--gold)"/><path d="M216 22V14a14 14 0 0 1 14-14h68a14 14 0 0 1 14 14v8" fill="none" stroke="var(--accent-line)" stroke-width="16" stroke-linecap="round"/></svg>`;
+function appBar() {
+  const r = careerNow().rank;
+  return `<header class="appbar"><div class="brand">${markSVG()}<span class="wordmark">CBE</span></div>
+    <button class="rank-chip tier-${r.id}" data-act="tab" data-tab="career" aria-label="Your career: ${esc(r.name)}">${esc(r.name)}<span class="chev">›</span></button></header>`;
+}
+const reduceMotion = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
 
 // ================================================================ persistence
 async function saveKV(key) {
@@ -104,7 +115,11 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') { if (db.draft) saveDraftNow(); deskCall('flushNow'); }
 });
 
+let CAREER = null;
+/** Career summary (rank, badges, career line), computed once per recompute. */
+function careerNow() { if (!CAREER) CAREER = C.career(A, todayStr()); return CAREER; }
 function recompute() {
+  CAREER = null;
   A = L.analyze({ settings: db.settings, routine: db.routine, sessions: db.sessions, events: db.events, meta: db.meta }, todayStr());
   if (JSON.stringify(A.seasons) !== JSON.stringify(db.meta.seasons || [])) { db.meta.seasons = A.seasons; saveKV('meta'); }
   deskCall('publishHub', db, A);
@@ -201,6 +216,7 @@ function render() {
   if (ui.tab === 'today') html = todayView();
   else if (ui.tab === 'history') html = historyView();
   else if (ui.tab === 'trends') html = trendsView();
+  else if (ui.tab === 'career') html = careerView();
   else if (ui.tab === 'review') html = reviewView();
   else html = settingsView();
   main.innerHTML = html;
@@ -211,56 +227,98 @@ const ICONS = {
   today: '<path d="M6.5 7v10M3.5 9.5v5M17.5 7v10M20.5 9.5v5M6.5 12h11"/>',
   history: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
   trends: '<path d="M4 19.5h16"/><path d="M5 15.5l4-4.5 4 3 6-7"/>',
+  career: '<rect x="5" y="3.5" width="14" height="17" rx="2.5"/><path d="M8.5 16.5h7"/><path d="M9 12.5v-2.5M12 12.5V8M15 12.5V6.5"/>',
   review: '<rect x="5.5" y="4.5" width="13" height="16" rx="2"/><path d="M9 4.5h6v3H9z"/><path d="M9 13.5l2 2 4-4.5"/>',
   settings: '<path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/>',
 };
 function renderNav() {
   const due = L.reviewDue(db.meta, A.firstDate, todayStr(), A.settings.reviewDays);
-  const tabs = [['today', 'Today'], ['history', 'History'], ['trends', 'Trends'], ['review', 'Review'], ['settings', 'Settings']];
-  $('#nav').innerHTML = `<div class="tabs">${tabs.map(([k, label]) => `<button class="tab ${ui.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}" aria-current="${ui.tab === k ? 'page' : 'false'}">
+  const tabs = [['today', 'Today'], ['history', 'History'], ['career', 'Career'], ['review', 'Review'], ['settings', 'Settings']];
+  const cur = ui.tab === 'trends' ? 'career' : ui.tab;
+  $('#nav').innerHTML = `<div class="tabs">${tabs.map(([k, label]) => `<button class="tab ${cur === k ? 'on' : ''}" data-act="tab" data-tab="${k}" aria-current="${cur === k ? 'page' : 'false'}">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[k]}</svg>${label}${k === 'review' && due ? '<span class="dot" aria-label="due"></span>' : ''}</button>`).join('')}</div>`;
 }
 
 // ================================================================ SETUP (first run)
+const setupVal = (lf) => ({ sets: lf.sets, reps: lf.reps, w: '', ramp: lf.ramp.map(() => ''), drop: '', base: lf.base || 0 });
 function initSetup() {
-  if (ui.setup) return;
-  if (db.meta.setupDraft) { ui.setup = db.meta.setupDraft; return; }
-  const v = {};
-  Object.values(db.routine.lifts).forEach((lf) => {
-    v[lf.id] = { sets: lf.sets, reps: lf.reps, w: '', ramp: lf.ramp.map(() => ''), drop: '', base: lf.base || 0 };
-  });
-  ui.setup = { step: 0, v, bw: '', focus: [] };
+  if (!ui.setup) ui.setup = db.meta.setupDraft || { step: 0, v: {}, bw: '', focus: [], name: '', template: null };
+  // keep entered numbers in step with the routine (lifts added or removed during setup)
+  const v = ui.setup.v || (ui.setup.v = {});
+  Object.values(db.routine.lifts).forEach((lf) => { if (!v[lf.id]) v[lf.id] = setupVal(lf); });
+  Object.keys(v).forEach((id) => { if (!db.routine.lifts[id]) delete v[id]; });
+  ui.setup.focus = (ui.setup.focus || []).filter((id) => db.routine.lifts[id]);
 }
+const SETUP_STEPS = ['Welcome', 'Split', 'Lifts', 'Numbers', 'Focus'];
+const stepDots = (k) => `<div class="step-dots" aria-label="Step ${k + 1} of ${SETUP_STEPS.length}">${SETUP_STEPS.map((n, i) => `<span class="${i <= k ? 'on' : ''}" title="${n}"></span>`).join('')}</div>`;
+const setupLiftIds = () => db.routine.days.flatMap((d) => d.liftIds).filter((id, i, a) => a.indexOf(id) === i && lift(id));
 function setupView() {
   initSetup();
   const s = ui.setup;
   if (s.step === 0) {
     const iosWarn = isIOS() && !isStandalone()
       ? `<div class="banner warn"><span class="ico">⚠</span><div class="grow"><b>Install first.</b> Tap Share → <b>Add to Home Screen</b>, then open CBE from your home screen and set up there. Safari and the home-screen app keep separate data.</div></div>` : '';
-    return `<h1>Career Best Effort</h1>
-      <p class="hint">Pat Riley's CBE program, for lifting. One small step past your best every session. An average at least 1% higher every 8-week season. A clear flag whenever you fall behind your own number.</p>
+    return `<div class="welcome">
+      <div class="welcome-mark">${markSVG('mark xl')}</div>
+      <div class="eyebrow">Pat Riley's program, for lifting</div>
+      <h1 class="hero-title">Career Best Effort</h1>
+      <p class="lede">One small step past your best, every session. An average 1% higher every 8-week season. A clear flag when you fall behind your own number.</p>
+    </div>
       ${iosWarn}
-      <div class="card"><ol class="steps-list">
-        <li>Enter the working weights you use now. Those sets become your starting number.</li>
-        <li>Pick up to 5 focus lifts for the season.</li>
-        <li>Train. Each lift shows today's target, your number, and your career best.</li>
+      <div class="card how"><ol class="steps-list">
+        <li><b>Pick a split</b> and make it yours.</li>
+        <li><b>Enter the weights you use now.</b> They become your starting number.</li>
+        <li><b>Train.</b> Every lift shows today's target, your number, and your career best.</li>
       </ol></div>
+      <div class="field"><label for="su-name">Your name <span class="muted">for your player card · optional</span></label>
+        <input id="su-name" class="input" maxlength="28" autocomplete="nickname" data-su-name value="${esc(s.name || '')}" placeholder="e.g. Jordan"></div>
       <p class="hint small">Everything stays on this phone. Nothing is uploaded unless you turn on the optional desk hub in Settings.</p>
-      <button class="btn primary big" data-act="setup-step" data-step="1">Set up</button>
+      <button class="btn primary big" data-act="setup-step" data-step="1">Get started</button>
       <div class="btn-row"><button class="btn ghost" data-act="import">Restore from a backup</button></div>`;
   }
   if (s.step === 1) {
-    const days = db.routine.days.map((d) => `<h2>${esc(d.name)}</h2>${d.liftIds.map((id) => setupLift(id)).join('')}`).join('');
-    return `<div class="title-row"><h1>Your numbers</h1><button class="link" data-act="setup-step" data-step="0">Back</button></div>
+    const cards = TEMPLATES.map((t) => {
+      const days = t.spec.map((d) => d.name).join(' · ');
+      return `<button class="tpl ${s.template === t.id ? 'on' : ''}" data-act="setup-template" data-id="${t.id}" aria-pressed="${s.template === t.id}">
+        <span class="tpl-h"><b>${esc(t.name)}</b><span class="badge">${plural(t.days, 'day')}</span></span>
+        <span class="tpl-days">${esc(days)}</span><span class="hint small">${esc(t.blurb)}</span></button>`;
+    }).join('');
+    return `${stepDots(1)}<div class="title-row"><h1>Pick your split</h1><button class="link" data-act="setup-step" data-step="0">Back</button></div>
+      <p class="hint">Days rotate in order, not by weekday: whenever you train, it's the next day up. You can change every lift on the next screen and any time in Settings.</p>
+      <div class="tpls">${cards}</div>
+      <div class="btn-row"><button class="btn primary big" data-act="setup-step" data-step="2" ${s.template ? '' : 'disabled'}>Next</button></div>`;
+  }
+  if (s.step === 2) {
+    const eqOpts = (sel) => L.EQUIPMENT.map((e) => `<option value="${e}" ${sel === e ? 'selected' : ''}>${L.EQUIPMENT_LABEL[e]}</option>`).join('');
+    const days = db.routine.days.map((d) => `<div class="card su-day">
+        <div class="su-day-h"><input class="input day-name" data-su-day="${d.id}" value="${esc(d.name)}" aria-label="Day name" maxlength="24">
+          ${db.routine.days.length > 1 ? `<button class="btn sm ghost" data-act="su-day-remove" data-id="${d.id}" aria-label="Remove ${esc(d.name)}">Remove day</button>` : ''}</div>
+        <ul class="su-lifts">${d.liftIds.map((id) => { const lf = lift(id); return lf ? `<li><span class="grow"><b>${esc(lf.name)}</b><span class="muted small"> · ${L.EQUIPMENT_LABEL[lf.equipment]} · ${lf.sets} × ${lf.reps}</span></span>
+            <button class="sb x-btn" data-act="su-lift-remove" data-day="${d.id}" data-id="${id}" aria-label="Remove ${esc(lf.name)}">×</button></li>` : ''; }).join('') || '<li class="muted small">No lifts yet.</li>'}</ul>
+        <div class="su-add" data-add-day="${d.id}">
+          <input class="input" data-na="name" placeholder="Add a lift, e.g. Bench press" maxlength="40" aria-label="New lift name">
+          <div class="su-add-row"><select class="input" data-na="eq" aria-label="Equipment">${eqOpts('dumbbell')}</select>
+            <input class="input small" inputmode="numeric" data-na="sets" value="3" aria-label="Sets"><span>×</span><input class="input small" inputmode="numeric" data-na="reps" value="10" aria-label="Reps">
+            <button class="btn sm" data-act="su-lift-add" data-day="${d.id}">Add</button></div></div>
+      </div>`).join('');
+    return `${stepDots(2)}<div class="title-row"><h1>Your lifts</h1><button class="link" data-act="setup-step" data-step="1">Back</button></div>
+      <p class="hint">Remove what you don't do and add what you do. Sets × reps is where you are now; CBE moves it from there.</p>
+      ${days}
+      <button class="btn" data-act="su-day-add">+ Add a day</button>
+      <div class="btn-row"><button class="btn primary big" data-act="setup-step" data-step="3">Next</button></div>`;
+  }
+  if (s.step === 3) {
+    const days = db.routine.days.filter((d) => d.liftIds.length).map((d) => `<h2>${esc(d.name)}</h2>${d.liftIds.map((id) => setupLift(id)).join('')}`).join('');
+    return `${stepDots(3)}<div class="title-row"><h1>Your numbers</h1><button class="link" data-act="setup-step" data-step="2">Back</button></div>
       <p class="hint">Enter the working weight you use now for each lift, in lb. Ramp and drop weights are optional; they'll fill in from last time after your first session.</p>
       ${days}
-      <div class="btn-row"><button class="btn primary big" data-act="setup-step" data-step="2">Next</button></div>`;
+      <div class="btn-row"><button class="btn primary big" data-act="setup-step" data-step="4">Next</button></div>`;
   }
-  const chips = db.routine.days.map((d) => `<h3>${esc(d.name)}</h3><div class="chips">${d.liftIds.map((id) => `<button class="chip ${s.focus.includes(id) ? 'on' : ''}" data-act="setup-focus" data-id="${id}">${s.focus.includes(id) ? '★ ' : ''}${esc(liftName(id))}</button>`).join('')}</div>`).join('');
-  return `<div class="title-row"><h1>Almost there</h1><button class="link" data-act="setup-step" data-step="1">Back</button></div>
+  const chips = db.routine.days.filter((d) => d.liftIds.length).map((d) => `<h3>${esc(d.name)}</h3><div class="chips">${d.liftIds.map((id) => `<button class="chip ${s.focus.includes(id) ? 'on' : ''}" data-act="setup-focus" data-id="${id}">${s.focus.includes(id) ? '★ ' : ''}${esc(liftName(id))}</button>`).join('')}</div>`).join('');
+  return `${stepDots(4)}<div class="title-row"><h1>Almost there</h1><button class="link" data-act="setup-step" data-step="3">Back</button></div>
     <div class="card"><div class="field"><label for="su-bw">Bodyweight (lb) <span class="muted">optional</span></label>
       <input id="su-bw" class="input" inputmode="decimal" data-su-bw value="${esc(s.bw)}" placeholder="e.g. 195"></div>
-      <p class="hint small">Only used to score bodyweight lifts (none in the default routine). Stays on this device; editable in Settings.</p></div>
+      <p class="hint small">Only used to score bodyweight lifts like pull-ups. Stays on this device; editable in Settings.</p></div>
     <h2>Focus lifts <span class="muted">${s.focus.length}/5</span></h2>
     <p class="hint">Riley's pitch was 1% in five areas. Focus lifts show first in reports, with their own season pace and CBE badges. You can skip this.</p>
     ${chips}
@@ -290,6 +348,7 @@ function validateSetup() {
   const errs = [];
   for (const d of db.routine.days) {
     for (const id of d.liftIds) {
+      if (!ui.setup.v[id]) continue;
       const lf = lift(id), v = ui.setup.v[id];
       const w = num(v.w), sets = num(v.sets), reps = num(v.reps), base = num(v.base) || 0;
       let msg = '';
@@ -313,6 +372,7 @@ async function finishSetup() {
   const today = todayStr();
   for (const lf of Object.values(db.routine.lifts)) {
     const v = s.v[lf.id];
+    if (!v) continue;
     const sets = num(v.sets), reps = num(v.reps), w = num(v.w);
     lf.sets = sets;
     lf.reps = reps;
@@ -322,6 +382,7 @@ async function finishSetup() {
     lf.seed = { sets: Array.from({ length: sets }, () => ({ w, r: reps })), bw, date: today };
   }
   db.settings.bodyweight = bw;
+  if (s.name && s.name.trim()) db.settings.name = s.name.replace(/\s+/g, ' ').trim().slice(0, 28);
   db.meta.focus = { 0: s.focus.slice(0, 5) };
   db.meta.setupDone = true;
   db.meta.setupDraft = null;
@@ -334,7 +395,7 @@ async function finishSetup() {
   ui.tab = 'today';
   render();
   window.scrollTo(0, 0);
-  toast('Setup saved. Your first targets are ready.');
+  toast('Season 1 is on. Your first targets are ready.');
 }
 
 // ================================================================ TODAY
@@ -394,14 +455,40 @@ function syncDraft() {
   if (changed) saveDraftSoon();
 }
 function seasonChip() {
-  if (A.currentSeason < 0) return '<span class="season-chip">Season 1 starts with your first session</span>';
+  if (A.currentSeason < 0) return '<span class="season-chip">Preseason</span>';
   const s = A.seasons[A.currentSeason];
   return `<span class="season-chip">Season ${A.currentSeason + 1} · ${plural(L.daysBetween(todayStr(), L.seasonEnd(s)), 'day')} left</span>`;
+}
+/** Sets and targets done so far today, for the progress bar. */
+function dayProgress() {
+  const d = db.draft;
+  const ids = dayById(d.dayId).liftIds.filter((id) => d.lifts[id] && !d.lifts[id].skipped);
+  let sets = 0, done = 0, hit = 0, complete = 0;
+  ids.forEach((id) => {
+    const dl = d.lifts[id];
+    sets += dl.prescribed;
+    done += Math.min(dl.prescribed, dl.work.filter((s) => s.done).length);
+    if (liftComplete(id)) { complete += 1; if (liftHit(id)) hit += 1; }
+  });
+  return { lifts: ids.length, sets, done, hit, complete };
+}
+function heroProgHTML() {
+  const p = dayProgress();
+  const w = p.sets ? Math.round((p.done / p.sets) * 100) : 0;
+  return `<div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="${p.sets}" aria-valuenow="${p.done}" aria-label="Working sets done"><span style="width:${w}%"></span></div>
+    <span class="dh-count">${p.done}/${p.sets} sets${p.complete ? ` · ${p.hit}/${p.complete} targets hit` : ''}</span>`;
+}
+function patchHero() {
+  const el = document.getElementById('dh-prog'); if (el) el.innerHTML = heroProgHTML();
+  const p = dayProgress(); const f = document.querySelector('.finish-bar [data-act="finish"]');
+  if (f) f.classList.toggle('ready', p.lifts > 0 && p.complete === p.lifts);
 }
 function todayView() {
   const d = ensureDraft();
   const day = dayById(d.dayId);
   const chips = db.routine.days.map((x) => `<button class="chip ${x.id === d.dayId ? 'on' : ''}" data-act="switch-day" data-id="${x.id}" aria-pressed="${x.id === d.dayId}">${esc(x.name)}</button>`).join('');
+  const CR = careerNow();
+  const p = dayProgress();
   const banners = [];
   const unseen = unseenSeasonEnd();
   if (unseen >= 0) banners.push(`<div class="banner accent"><span class="ico">🏁</span><div class="grow">Season ${unseen + 1} is over. See your CBE results.</div><button class="btn sm" data-act="open-season-end" data-i="${unseen}">Open</button></div>`);
@@ -410,13 +497,18 @@ function todayView() {
   if (d.date !== todayStr()) banners.push(`<div class="banner"><span class="ico">🕓</span><div class="grow">This session started ${dLabel(d.date)}. It will be saved on that date.</div><button class="btn sm" data-act="discard-draft">Discard</button></div>`);
   const ids = day.liftIds.filter((id) => d.lifts[id]);
   const cards = ids.map((id) => liftCard(id)).join('') || `<div class="card"><p class="hint">No lifts on this day yet. Add some in Settings → Days &amp; lifts.</p></div>`;
-  return `<header class="top">
-      <div class="top-row"><div class="eyebrow">Next up</div>${seasonChip()}</div>
+  const streak = CR.streak.weeks >= 2 ? ` · ${CR.streak.weeks}-week streak` : '';
+  return `${appBar()}
+    <section class="day-hero">
+      <div class="top-row"><div class="eyebrow">Next up · Session ${CR.sessions + 1}</div>${seasonChip()}</div>
+      <h1 class="dh-name">${esc(day.name)}</h1>
+      <div class="dh-sub">${plural(p.lifts, 'lift')} · ${plural(p.sets, 'working set')}${streak}</div>
+      <div class="dh-prog" id="dh-prog">${heroProgHTML()}</div>
       <div class="day-chips" role="group" aria-label="Training day">${chips}</div>
-    </header>
+    </section>
     ${banners.join('')}
     <div class="cards">${cards}</div>
-    <div class="finish-bar"><div><button class="btn primary big" data-act="finish">Finish ${esc(day.name)}</button></div></div>`;
+    <div class="finish-bar"><div><button class="btn primary big${p.lifts && p.complete === p.lifts ? ' ready' : ''}" data-act="finish">Finish ${esc(day.name)}</button></div></div>`;
 }
 function hitSet(s, t, off) {
   if (!t || !s.done) return null;
@@ -424,9 +516,10 @@ function hitSet(s, t, off) {
   if (w === null || !(r > 0)) return false;
   return w >= t.w - 1e-9 && L.epley(w + off, r) >= L.epley(t.w + off, t.r) - 1e-9;
 }
-function setRow(id, kind, i, s, t, flag, label, off) {
+function setRow(id, kind, i, s, t, flag, label, off, next = false) {
   let cls = `set ${kind}`;
   if (s.done) cls += ' done';
+  if (next) cls += ' next';
   const h = kind === 'work' ? hitSet(s, t, off) : null;
   if (h === true) cls += ' hit';
   if (h === false) cls += ' short';
@@ -439,9 +532,40 @@ function setRow(id, kind, i, s, t, flag, label, off) {
     <button class="done-btn" data-act="toggle-done" aria-pressed="${!!s.done}" aria-label="${name} ${s.done ? 'done' : 'not done'}">${s.done ? (flag ? '🏆' : '✓') : esc(label)}</button>
   </div>`;
 }
+const draftWork = (dl) => dl.work.map((s) => ({ w: num(s.w), r: num(s.r), done: !!s.done }));
+/** Every prescribed working set ticked. */
+function liftComplete(id) {
+  const dl = db.draft && db.draft.lifts[id];
+  return !!dl && !dl.skipped && dl.work.filter((s) => s.done).length >= dl.prescribed;
+}
+function liftHit(id) {
+  const dl = db.draft.lifts[id];
+  return L.evaluateTarget(dl.target, draftWork(dl), L.offsetFor(lift(id), bwNow())).hit;
+}
+/** A finished lift folds to one line so the next lift is right there. Tap to reopen. */
+function doneCard(id) {
+  const lf = lift(id), dl = db.draft.lifts[id], P = A.perLift[id];
+  const star = focusNow().includes(id) ? '<span class="star" aria-label="Focus lift">★</span>' : '';
+  const work = draftWork(dl);
+  const off = L.offsetFor(lf, bwNow());
+  const hit = liftHit(id);
+  const sc = L.liftScore(work, dl.prescribed, off);
+  const vs = P.number > 0 ? (sc / P.number - 1) * 100 : null;
+  const ev = L.chSession(P.ch, work).events;
+  const heavy = ev.some((e) => e.type === 'heaviest');
+  const stamp = dl.held ? '<span class="stamp held">Held</span>' : hit ? '<span class="stamp hit">✓ Target hit</span>' : '<span class="stamp miss">Best holds</span>';
+  const fresh = ui.justDone === id ? ' fresh' : '';
+  return `<section class="card lift folded${hit ? ' is-hit' : ''}${heavy ? ' is-best' : ''}${fresh}" id="card-${id}">
+    <button class="fold-row" data-act="expand" data-id="${id}" aria-expanded="false" aria-label="${esc(lf.name)}: done. Show sets">
+      <span class="grow"><span class="lift-title">${star}${esc(lf.name)}</span>
+        <span class="lift-meta">${esc(fsl(lf, L.heavyFirst(work.filter(L.isDone))))} · score ${f1(sc)} <span class="${ok(vs) && vs >= 0 ? 'up' : 'down'}">${pct(vs)}</span></span></span>
+      <span class="fold-r">${stamp}${heavy ? '<span class="stamp gold">🏆 Career best</span>' : ev.length ? '<span class="stamp gold-soft">🏆 Rep record</span>' : ''}</span>
+    </button></section>`;
+}
 function liftCard(id) {
   const lf = lift(id), dl = db.draft.lifts[id], P = A.perLift[id];
   if (!lf || !dl || !P) return '';
+  if (liftComplete(id) && !(ui.open && ui.open[id])) return doneCard(id);
   const star = focusNow().includes(id) ? '<span class="star" aria-label="Focus lift">★</span>' : '';
   if (dl.skipped) {
     return `<section class="card skipped" id="card-${id}"><div class="lift-h"><div><div class="lift-title">${star}${esc(lf.name)}</div>
@@ -454,8 +578,8 @@ function liftCard(id) {
   if (P.suggestion) badges.push('<span class="badge warn">⚠ Step back?</span>');
   const W = maxW(P.baseline);
   const reps = P.ch.repsAt[wKey(W)];
-  const chText = Number.isFinite(P.ch.heaviest) ? `${fw(P.ch.heaviest)} lb` : '–';
-  const chSub = reps ? `${reps} reps @ ${fw(W)}` : '';
+  const chText = !Number.isFinite(P.ch.heaviest) ? '–' : lf.bodyweight ? (P.ch.heaviest > 0 ? `BW+${fw(P.ch.heaviest)}` : 'BW') : `${fw(P.ch.heaviest)} lb`;
+  const chSub = reps ? `${reps} reps @ ${lf.bodyweight ? (W > 0 ? `BW+${fw(W)}` : 'BW') : fw(W)}` : '';
   const kindTag = dl.held ? ' <span class="badge accent">held</span>'
     : dl.kind === 'stepback' ? ' <span class="badge warn">↓ stepped back</span>'
     : dl.kind === 'moveup' || dl.kind === 'catchup' ? ' <span class="badge accent">↑ weight</span>' : '';
@@ -466,15 +590,16 @@ function liftCard(id) {
   const rows = [];
   if (dl.ramp.length) rows.push('<div class="set-group-label">Ramp</div>', ...dl.ramp.map((s, i) => setRow(id, 'ramp', i, s, null, null, `R${i + 1}`, off)));
   if (dl.ramp.length || dl.drop.length) rows.push('<div class="set-group-label">Working</div>');
-  rows.push(...dl.work.map((s, i) => setRow(id, 'work', i, s, dl.target[i], flags[i], String(i + 1), off)));
+  const nextI = dl.work.findIndex((s) => !s.done);
+  rows.push(...dl.work.map((s, i) => setRow(id, 'work', i, s, dl.target[i], flags[i], String(i + 1), off, i === nextI)));
   if (dl.drop.length) rows.push('<div class="set-group-label">Drop · logged, not scored</div>', ...dl.drop.map((s, i) => setRow(id, 'drop', i, s, null, null, 'D', off)));
   const extra = dl.work.length > dl.prescribed ? `<button class="btn" data-act="remove-set" data-id="${id}">− Set</button>` : '';
   return `<section class="card lift" id="card-${id}">
     <div class="lift-h"><div><div class="lift-title">${star}${esc(lf.name)}</div><div class="lift-meta">${esc(meta)}</div></div><div class="badges">${badges.join('')}</div></div>
     <div class="lift-stats">
+      <div class="tgt-block"><span class="k">Today's target</span><span class="tgt">${esc(fsl(lf, dl.target))}</span>${kindTag}</div>
       <div class="kv"><span class="k">Number</span><span class="v">${f1(P.number)}</span></div>
       <div class="kv"><span class="k">Career best</span><span class="v">${esc(chText)}</span>${chSub ? `<span class="k">${esc(chSub)}</span>` : ''}</div>
-      <div class="kv wide"><span class="k">Today's target</span><span class="v target">${esc(fs(dl.target))}${kindTag}</span></div>
     </div>
     ${platesHTML(lf, dl.target)}
     ${suggestHTML(id)}
@@ -482,22 +607,23 @@ function liftCard(id) {
     <div class="lift-foot">
       <button class="btn" data-act="add-set" data-id="${id}">+ Set</button>${extra}
       <button class="btn ${dl.held ? 'on' : ''}" data-act="hold" data-id="${id}" aria-pressed="${dl.held}">Hold</button>
-      <button class="btn" data-act="skip" data-id="${id}">Skip</button>
+      <button class="btn" data-act="skip" data-id="${id}">Skip</button>${liftComplete(id) ? `<button class="btn" data-act="collapse" data-id="${id}">Fold</button>` : ''}
       <span class="live" id="live-${id}" aria-live="polite">${liveHTML(id)}</span>
     </div></section>`;
 }
 const myPlates = () => (db.settings && Array.isArray(db.settings.plates) && db.settings.plates.length ? db.settings.plates : L.DEFAULT_PLATES);
 /** Plate-loaded lifts: what to load on each side for each target weight. */
+const barW = () => (db.settings && Number(db.settings.barWeight) > 0 ? Number(db.settings.barWeight) : 45);
 function platesHTML(lf, sets) {
-  if (lf.equipment !== 'plate' || !sets || !sets.length) return '';
-  const ws = [...new Set(sets.map((s) => L.rw(Number(s.w))))].filter((w) => w > 0);
+  if ((lf.equipment !== 'plate' && lf.equipment !== 'barbell') || !sets || !sets.length) return '';
+  const ws = [...new Set(sets.map((s) => L.rw(Number(s.w))))].filter((w) => L.perSideLoad(lf.equipment, w, barW()) > 0);
   if (!ws.length) return '';
   const parts = ws.map((w) => {
-    const r = L.platesFor(w, myPlates());
+    const r = L.platesFor(L.perSideLoad(lf.equipment, w, barW()), myPlates());
     const txt = r.plates.length ? L.fmtPlates(r.plates) : '';
     return `${ws.length > 1 ? `${fw(w)}: ` : ''}${txt || '–'}${r.rest ? ` <span class="warn-ink">(+${fw(r.rest)} short)</span>` : ''}`;
   });
-  return `<div class="plates">Each side: ${parts.join(' · ')}</div>`;
+  return `<div class="plates">${lf.equipment === 'barbell' ? `${fw(barW())} lb bar, each side` : 'Each side'}: ${parts.join(' · ')}</div>`;
 }
 function liveHTML(id) {
   const lf = lift(id), dl = db.draft.lifts[id], P = A.perLift[id];
@@ -527,6 +653,23 @@ function celebrate(id, i, big) {
   ui.celebrate = { id, i, big, at: Date.now() };
   if (navigator.vibrate) navigator.vibrate(big ? [20, 50, 20, 50, 60] : [20, 50, 40]);
 }
+/** One-hand flow: after a set, bring the next set (or the next lift) into view. */
+function goNext(id, liftDone) {
+  const smooth = reduceMotion() ? 'auto' : 'smooth';
+  const visible = (el) => { const r = el.getBoundingClientRect(); const bottom = window.innerHeight - (document.body.classList.contains('resting') ? 230 : 160); return r.top >= 60 && r.bottom <= bottom; };
+  if (!liftDone) {
+    const row = document.querySelector(`#card-${CSS.escape(id)} .set.work.next`);
+    if (row && !visible(row)) row.scrollIntoView({ behavior: smooth, block: 'center' });
+    return;
+  }
+  const ids = dayById(db.draft.dayId).liftIds.filter((x) => db.draft.lifts[x]);
+  const k = ids.indexOf(id);
+  const order = [...ids.slice(k + 1), ...ids.slice(0, k)];
+  const nextId = order.find((x) => !db.draft.lifts[x].skipped && !liftComplete(x));
+  if (!nextId) { const f = document.querySelector('[data-act="finish"]'); if (f) f.focus({ preventScroll: true }); return; }
+  const card = document.getElementById(`card-${nextId}`);
+  if (card) card.scrollIntoView({ behavior: smooth, block: 'start' });
+}
 function rerenderCard(id) {
   const el = document.getElementById(`card-${id}`);
   if (el) el.outerHTML = liftCard(id);
@@ -552,6 +695,7 @@ function patchCard(id) {
   });
   const live = document.getElementById(`live-${id}`);
   if (live) live.innerHTML = liveHTML(id);
+  patchHero();
 }
 function rowCtx(el) {
   const row = el.closest('.set');
@@ -686,16 +830,57 @@ async function saveSession() {
     effort: { clean: !!f.clean, nearFailure: !!f.nearFailure, attempted: !!f.attempted }, lifts,
   };
   try { await store.putSession(session); } catch (err) { toast(`Couldn't save the session: ${err.message || err}`, { sticky: true }); return; }
+  const before = careerNow();
   db.sessions.push(session);
   sortSessions();
   db.draft = null;
+  ui.open = {};
   await saveKV('draft');
   recompute();
+  const after = careerNow();
+  ui.earned = { sid: session.id, badges: C.newlyEarned(before, after), rankUp: after.rank.level > before.rank.level ? after.rank : null };
   deskCall('sendSessionEvent', db, A, session);
   ui.fin = null;
   ui.tab = 'today';
   render();
+  window.scrollTo(0, 0);
   openSheet(reportHTML(session.id, true), 'report');
+  finalMoment(session.id);
+}
+/** After a save: count the rating up, and fire confetti only when something was earned. */
+function finalMoment(sid) {
+  const st = A.sessionStats.find((x) => x.id === sid);
+  const el = document.querySelector('.final .rating-v');
+  const e = ui.earned && ui.earned.sid === sid ? ui.earned : null;
+  const heavy = st && st.ch.some((c) => c.type === 'heaviest');
+  const earned = heavy || (e && (e.badges.length || e.rankUp));
+  if (earned && navigator.vibrate) navigator.vibrate([20, 50, 20, 50, 80]);
+  if (reduceMotion()) return;
+  if (el && st && ok(st.rating)) {
+    const end = Math.round(st.rating), t0 = performance.now(), dur = 900;
+    const tick = (t) => { const k = Math.min(1, (t - t0) / dur); el.textContent = String(Math.round(end * (1 - (1 - k) ** 3))); if (k < 1) requestAnimationFrame(tick); };
+    el.textContent = '0'; requestAnimationFrame(tick);
+  }
+  if (earned) confetti();
+}
+function confetti() {
+  const cv = document.createElement('canvas');
+  cv.className = 'confetti'; cv.setAttribute('aria-hidden', 'true');
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  cv.width = innerWidth * dpr; cv.height = innerHeight * dpr;
+  document.body.appendChild(cv);
+  const g = cv.getContext('2d'); g.scale(dpr, dpr);
+  const cs = getComputedStyle(document.documentElement);
+  const colors = [cs.getPropertyValue('--gold').trim() || '#e8b43a', '#f6d77a', cs.getPropertyValue('--accent-line').trim() || '#9085e9', '#ffffff'];
+  const P = Array.from({ length: 110 }, () => ({ x: innerWidth / 2 + (Math.random() - 0.5) * 80, y: innerHeight * 0.32, vx: (Math.random() - 0.5) * 11, vy: -Math.random() * 12 - 4, s: 4 + Math.random() * 5, r: Math.random() * 6, vr: (Math.random() - 0.5) * 0.4, c: colors[(Math.random() * colors.length) | 0] }));
+  const t0 = performance.now();
+  const frame = (t) => {
+    const k = (t - t0) / 1800;
+    g.clearRect(0, 0, innerWidth, innerHeight);
+    P.forEach((p) => { p.vy += 0.32; p.vx *= 0.99; p.x += p.vx; p.y += p.vy; p.r += p.vr; g.save(); g.globalAlpha = Math.max(0, 1 - k); g.translate(p.x, p.y); g.rotate(p.r); g.fillStyle = p.c; g.fillRect(-p.s / 2, -p.s / 4, p.s, p.s / 2); g.restore(); });
+    if (k < 1) requestAnimationFrame(frame); else cv.remove();
+  };
+  requestAnimationFrame(frame);
 }
 
 // ================================================================ REPORT CARD
@@ -721,17 +906,19 @@ function reportHTML(sid, fresh = false) {
   const verdict = verdictLine(st);
   const actions = fresh ? `<button class="btn primary big" data-act="close-sheet">Done</button>`
     : `<div class="btn-row"><button class="btn" data-act="edit-session" data-id="${sid}">Edit</button><button class="btn danger" data-act="delete-session" data-id="${sid}">Delete</button></div>`;
-  return `<div class="sheet-h"><div><div class="eyebrow">Report card</div><h2>${esc(s.dayName || '')} · ${dLabel(s.date)}</h2></div><button class="btn sm" data-act="close-sheet">${fresh ? 'Done' : 'Close'}</button></div>
+  const e = fresh && ui.earned && ui.earned.sid === sid ? ui.earned : null;
+  const heavyN = st.ch.filter((c) => c.type === 'heaviest').length;
+  const earnedHTML = e && (e.badges.length || e.rankUp) ? `<div class="earned">
+      ${e.rankUp ? `<div class="rank-up tier-${e.rankUp.id}"><span class="eyebrow">New rank</span><b>${esc(e.rankUp.name)}</b></div>` : ''}
+      ${e.badges.length ? `<div class="eyebrow">Earned today</div><div class="medals">${e.badges.map((b) => `<div class="medal on new"><span class="m-ico">${BADGE_ICON[b.id] || '★'}</span><span class="m-name">${esc(b.name)}</span><span class="m-sub">${esc(b.goal)}</span></div>`).join('')}</div>` : ''}</div>` : '';
+  return `<div class="sheet-h"><div><div class="eyebrow">${fresh ? 'Final' : 'Report card'}</div><h2>${esc(s.dayName || '')} · ${dLabel(s.date)}</h2></div><button class="btn sm" data-act="close-sheet">${fresh ? 'Done' : 'Close'}</button></div>
+    <div class="final${ok(rating) && rating >= 1000 ? ' good' : ''}">
+      <div class="final-score"><div class="rating-v">${f0(rating)}</div><div class="rating-k">Session rating<span>1000 = your normal day</span></div></div>
+      <div class="stamps"><span class="stamp ${st.targets && st.hits === st.targets ? 'hit' : ''}">${st.hits}/${st.targets} targets</span>${heavyN ? `<span class="stamp gold">🏆 ${plural(heavyN, 'career best')}</span>` : ''}<span class="stamp">Effort ${eff(st.effort)}</span></div>
+    </div>
     ${verdict ? `<p class="verdict">${verdict}</p>` : ''}
-    <div class="hero-row">
-      <div class="stat hero"><div class="k">Session rating</div><div class="v ${ok(rating) && rating >= 1000 ? 'up' : ''}">${f0(rating)}</div><div class="sub">1000 = your normal day</div></div>
-      <div class="stat"><div class="k">Effort</div><div class="v">${eff(st.effort)}</div><div class="sub">${Math.round((st.effort || 0) * 3)} of 3 checks</div></div>
-    </div>
-    <div class="tiles">
-      <div class="stat"><div class="k">Targets hit</div><div class="v">${st.hits}/${st.targets}</div></div>
-      <div class="stat ${st.ch.some((c) => c.type === 'heaviest') ? 'gold' : ''}"><div class="k">Career bests</div><div class="v">${st.ch.length}</div></div>
-      <div class="stat"><div class="k">Held · skipped</div><div class="v">${st.held} · ${st.skipped}</div></div>
-    </div>
+    ${earnedHTML}
+    ${st.held || st.skipped ? `<p class="hint small">Held ${st.held} · skipped ${st.skipped}: no targets, no misses.</p>` : ''}
     ${chList ? `<div class="card tight"><ul class="list">${chList}</ul></div>` : ''}
     ${flags.length ? `<div class="chips" style="margin:10px 0">${flags.join('')}</div>` : '<p class="hint small">No Behind or effort flags.</p>'}
     ${s.tags.length || s.note ? `<div class="card tight"><div class="chips">${s.tags.map((t) => `<span class="chip static">${esc(L.TAG_LABEL[t])}</span>`).join('')}</div>${s.note ? `<p class="hint">${esc(s.note)}</p>` : ''}<p class="hint small">Context only. Everything still counts.</p></div>` : ''}
@@ -850,7 +1037,8 @@ function seasonEndHTML(i, readOnly = false) {
     : `<div class="verdict ${r.overall ? 'good' : 'bad'}"><div class="big">${r.overall ? '🏆 Career Best Effort' : 'No CBE this season'}</div></div>
        <div class="tiles"><div class="stat"><div class="k">Mean change</div><div class="v ${r.pctOk ? 'up' : 'down'}">${pct(r.overallPct)}</div><div class="sub">needs +${S.cbePct}% ${r.pctOk ? '✓' : '✗'}</div></div>
        <div class="stat"><div class="k">Effort avg</div><div class="v ${r.effortOk ? 'up' : 'down'}">${eff(r.effortAvg)}</div><div class="sub">needs ${eff(S.effortGate)} ${r.effortOk ? '✓' : '✗'}</div></div>
-       <div class="stat"><div class="k">Lift CBEs</div><div class="v">${inc.filter((p) => p.cbe).length}/${inc.length}</div></div></div>`;
+       <div class="stat"><div class="k">Lift CBEs</div><div class="v">${inc.filter((p) => p.cbe).length}/${inc.length}</div></div></div>
+       ${r.overall ? `<div class="banner gold"><span class="ico">🏆</span><div class="grow">Season CBE. It's on your career line and your player card for good. Rank: <b>${esc(careerNow().rank.name)}</b>.</div><button class="btn sm" data-act="share-card">Share</button></div>` : ''}`;
   const nextFocus = ui.nextFocus || L.focusFor(db.meta, i + 1);
   ui.nextFocus = nextFocus;
   const picker = readOnly ? '' : `<h2>Season ${i + 2} focus lifts <span class="muted">${nextFocus.length}/5</span></h2>
@@ -877,6 +1065,141 @@ function orderedLiftIdsFor(ids, focus) {
   return ids.slice().sort((a, b) => rank(a) - rank(b));
 }
 
+
+// ================================================================ CAREER (who you are as a lifter, from the numbers)
+const BADGE_ICON = {
+  'day-one': '1', 'first-best': '🏆', 'clean-sweep': '✓', 'all-in': '3/3', 'four-a-week': '4×', comeback: '↺', climber: '↑',
+  'sessions-25': '25', 'bests-10': '10', 'eight-straight': '8', 'full-season': 'S', 'season-cbe': 'CBE', 'sessions-100': '100', 'bests-50': '50',
+};
+const lifterName = () => (db.settings && typeof db.settings.name === 'string' ? db.settings.name.trim() : '');
+function playerCardHTML(CR) {
+  const r = CR.rank;
+  const name = lifterName();
+  const sig = CR.signature ? `<div class="pc-sig"><span class="k">Signature lift</span> ${esc(liftName(CR.signature.liftId))} <b>${pct(CR.signature.pct, 0)}</b></div>` : '<div class="pc-sig"><span class="k">Signature lift</span> shows after 3 sessions of a lift</div>';
+  const since = CR.firstDate ? `Rookie season ${CR.firstDate.slice(0, 4)}` : 'Rookie season: your first session';
+  return `<section class="pcard tier-${r.id}" aria-label="Player card">
+    <div class="pc-foil" aria-hidden="true"></div>
+    <div class="pc-top"><span class="pc-brand">${markSVG('mark sm')}CBE</span><span class="pc-season">${A.currentSeason >= 0 ? `Season ${A.currentSeason + 1}` : 'Preseason'}</span></div>
+    <div class="pc-name">${name ? esc(name) : '<button class="link" data-act="name-edit">Add your name</button>'}</div>
+    <div class="pc-rank">${esc(r.name)}</div>
+    ${sig}
+    <div class="pc-stats">
+      <div><b>${CR.sessions}</b><span>Sessions</span></div>
+      <div><b>${CR.bests}</b><span>Career bests</span></div>
+      <div><b>${CR.hitPct === null ? '–' : `${Math.round(CR.hitPct)}%`}</b><span>Targets hit</span></div>
+      <div><b>${CR.seasonCBEs}</b><span>Season CBEs</span></div>
+    </div>
+    <div class="pc-foot"><span>${esc(since)}</span><span>${CR.earnedCount}/${CR.badges.length} badges</span></div>
+  </section>`;
+}
+function careerView() {
+  const CR = careerNow();
+  const r = CR.rank;
+  const next = r.next ? `<div class="next-rank"><span class="k">Next: <b>${esc(r.next.name)}</b></span> ${esc(r.next.need)}${r.level >= 2 ? ` <span class="muted">(${CR.seasonCBEs} so far)</span>` : ''}</div>` : '<div class="next-rank"><b>Top rank.</b> Keep the number moving.</div>';
+  const line = CR.line.map((x) => `<tr><td>S${x.index + 1}${x.done ? '' : ' <span class="muted small">now</span>'}</td><td>${x.sessions}</td><td>${x.hitPct === null ? '–' : `${Math.round(x.hitPct)}%`}</td><td>${x.bests}</td><td class="${ok(x.changePct) ? (x.changePct >= A.settings.cbePct ? 'up' : 'down') : ''}">${pct(x.changePct)}</td><td>${x.cbe === true ? '<span class="badge gold">CBE</span>' : x.done ? '<span class="muted">—</span>' : '<span class="muted small">…</span>'}</td></tr>`).join('');
+  const total = `<tr class="tot"><td>Career</td><td>${CR.sessions}</td><td>${CR.hitPct === null ? '–' : `${Math.round(CR.hitPct)}%`}</td><td>${CR.bests}</td><td></td><td>${CR.seasonCBEs ? `<span class="badge gold">${CR.seasonCBEs}</span>` : ''}</td></tr>`;
+  const badges = CR.badges.map((b) => `<div class="medal ${b.earned ? 'on' : ''}" title="${esc(b.goal)}"><span class="m-ico">${BADGE_ICON[b.id] || '★'}</span><span class="m-name">${esc(b.name)}</span><span class="m-sub">${b.earned ? dLabel(b.earned) : esc(b.goal)}</span></div>`).join('');
+  const feed = [];
+  Object.values(A.perLift).forEach((P) => C.bestsTimeline(P).forEach((b) => feed.push({ ...b, liftId: P.liftId })));
+  feed.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  const feedHTML = feed.slice(0, 8).map((b) => `<li><span>🏆 ${starName(b.liftId)}</span><span class="muted">${fw(b.w)} × ${b.r} · ${dLabel(b.date)}</span></li>`).join('');
+  return `${appBar()}
+    ${playerCardHTML(CR)}
+    <div class="btn-row"><button class="btn" data-act="share-card">Share card</button>${lifterName() ? '<button class="btn ghost" data-act="name-edit">Edit name</button>' : ''}</div>
+    ${next}
+    <div class="tiles">
+      <div class="stat"><div class="k">Week streak</div><div class="v">${CR.streak.weeks}</div><div class="sub">3+ sessions/wk · best ${CR.streak.best}</div></div>
+      <div class="stat"><div class="k">This week</div><div class="v">${CR.streak.thisWeek}</div><div class="sub">sessions since Monday</div></div>
+      <div class="stat"><div class="k">Reps</div><div class="v">${CR.reps >= 10000 ? `${(CR.reps / 1000).toFixed(1)}k` : CR.reps}</div><div class="sub">working reps, career</div></div>
+    </div>
+    <h2>Career line</h2>
+    ${CR.line.length ? `<div class="t-wrap"><table class="t line"><thead><tr><th>Season</th><th>Sess</th><th>Hit</th><th>Bests</th><th>Change</th><th>CBE</th></tr></thead><tbody>${line}${total}</tbody></table></div>
+      <p class="hint small">Change: average lift score against your best before that season. A season CBE needs +${A.settings.cbePct}% and effort ${eff(A.settings.effortGate)}+.</p>` : '<p class="hint">Season 1 starts with your first session.</p>'}
+    <h2>Badges <span class="muted">${CR.earnedCount}/${CR.badges.length}</span></h2>
+    <div class="medals">${badges}</div>
+    <h2>Latest career bests</h2>
+    ${feedHTML ? `<div class="card tight"><ul class="list">${feedHTML}</ul></div>` : '<p class="hint">Your first new heaviest set shows up here.</p>'}
+    <h2>Seasons &amp; trends</h2>
+    <button class="row-btn" data-act="tab" data-tab="trends"><span>Month vs month, year over year<span class="sub">Every lift's average score, effort and sessions</span></span><span class="chev">›</span></button>`;
+}
+
+// ---------------------------------------------------------------- shareable card image (drawn on a canvas, nothing uploaded)
+async function cardPNG(CR) {
+  try { await Promise.all([document.fonts.load('800 80px "Barlow Condensed"'), document.fonts.load('600 40px "Barlow Condensed"')]); } catch { /* falls back to system fonts */ }
+  const W = 1080, H = 1350, cv = document.createElement('canvas');
+  cv.width = W; cv.height = H;
+  const g = cv.getContext('2d');
+  const css = getComputedStyle(document.documentElement);
+  const col = (v, d) => (css.getPropertyValue(v).trim() || d);
+  const gold = col('--gold', '#e8b43a'), purple = col('--accent-line', '#9085e9');
+  const D = (w, px) => `${w} ${px}px "Barlow Condensed", system-ui, sans-serif`;
+  const bg = g.createRadialGradient(W * 0.2, H * 0.1, 40, W * 0.4, H * 0.4, H);
+  bg.addColorStop(0, '#2d2570'); bg.addColorStop(0.5, '#15131e'); bg.addColorStop(1, '#0b0b0c');
+  g.fillStyle = bg; g.fillRect(0, 0, W, H);
+  // frame: gold only when a season CBE has been earned
+  const earned = CR.rank.level >= 2;
+  const fr = g.createLinearGradient(0, 0, W, H);
+  if (earned) { fr.addColorStop(0, '#f6d77a'); fr.addColorStop(0.5, gold); fr.addColorStop(1, '#a87b1c'); }
+  else if (CR.rank.level === 1) { fr.addColorStop(0, purple); fr.addColorStop(1, '#4b3fb0'); }
+  else { fr.addColorStop(0, '#d7d6d0'); fr.addColorStop(1, '#6c6b66'); }
+  g.lineWidth = 18; g.strokeStyle = fr;
+  const rr = (x, y, w, h, r) => { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); };
+  rr(40, 40, W - 80, H - 80, 48); g.stroke();
+  // mark
+  const mx = 96, my = 104, ms = 0.32;
+  g.fillStyle = 'rgba(255,255,255,.32)'; rr(mx, my + 192 * ms, 96 * ms, 96 * ms, 5); g.fill();
+  g.fillStyle = 'rgba(255,255,255,.62)'; rr(mx + 108 * ms, my + 118 * ms, 96 * ms, 170 * ms, 5); g.fill();
+  g.fillStyle = gold; rr(mx + 216 * ms, my + 44 * ms, 96 * ms, 244 * ms, 5); g.fill();
+  g.strokeStyle = purple; g.lineWidth = 6; g.lineCap = 'round'; g.beginPath(); g.moveTo(mx + 216 * ms, my + 22 * ms); g.lineTo(mx + 216 * ms, my + 4); g.lineTo(mx + 312 * ms, my + 4); g.lineTo(mx + 312 * ms, my + 22 * ms); g.stroke();
+  g.fillStyle = '#fff'; g.font = D(800, 64); g.textBaseline = 'alphabetic'; g.fillText('CBE', 212, 196);
+  g.textAlign = 'right'; g.fillStyle = 'rgba(255,255,255,.7)'; g.font = D(600, 44);
+  g.fillText(A.currentSeason >= 0 ? `SEASON ${A.currentSeason + 1}` : 'PRESEASON', W - 96, 190);
+  g.textAlign = 'left';
+  // name + rank
+  const name = (lifterName() || 'Career Best Effort').toUpperCase();
+  let size = 150; g.font = D(800, size);
+  while (g.measureText(name).width > W - 192 && size > 60) { size -= 6; g.font = D(800, size); }
+  g.fillStyle = '#fff'; g.fillText(name, 96, 470);
+  g.font = D(800, 84); g.fillStyle = earned ? gold : CR.rank.level === 1 ? purple : '#c3c2b7';
+  g.fillText(CR.rank.name.toUpperCase(), 96, 575);
+  if (CR.signature) {
+    g.font = D(600, 44); g.fillStyle = 'rgba(255,255,255,.62)'; g.fillText('SIGNATURE LIFT', 96, 668);
+    g.font = D(800, 58); g.fillStyle = '#fff'; g.fillText(`${liftName(CR.signature.liftId)}  ${pct(CR.signature.pct, 0)}`, 96, 734);
+  }
+  // stat line
+  const stats = [[CR.sessions, 'SESSIONS'], [CR.bests, 'CAREER BESTS'], [CR.hitPct === null ? '–' : `${Math.round(CR.hitPct)}%`, 'TARGETS HIT'], [CR.seasonCBEs, 'SEASON CBEs']];
+  const top = 830, cw = (W - 192) / 2;
+  g.strokeStyle = 'rgba(255,255,255,.14)'; g.lineWidth = 2;
+  stats.forEach(([v, k], i) => {
+    const x = 96 + (i % 2) * cw, y = top + Math.floor(i / 2) * 190;
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + cw - 24, y); g.stroke();
+    g.fillStyle = i === 3 && CR.seasonCBEs ? gold : '#fff'; g.font = D(800, 104); g.fillText(String(v), x, y + 112);
+    g.fillStyle = 'rgba(255,255,255,.6)'; g.font = D(600, 36); g.fillText(k, x, y + 160);
+  });
+  g.fillStyle = 'rgba(255,255,255,.55)'; g.font = D(600, 34);
+  g.fillText(CR.firstDate ? `ROOKIE SEASON ${CR.firstDate.slice(0, 4)} · ${CR.earnedCount}/${CR.badges.length} BADGES` : 'ONE STEP PAST YOUR BEST', 96, H - 104);
+  return new Promise((res) => cv.toBlob((b) => res(b), 'image/png'));
+}
+async function shareCard() {
+  const blob = await cardPNG(careerNow());
+  if (!blob) { toast('Couldn\'t draw the card on this device.'); return; }
+  const name = `cbe-card-${todayStr()}.png`;
+  try {
+    const file = new File([blob], name, { type: 'image/png' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'My CBE card' }); return; }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  toast(`Card saved: ${name}`);
+}
+function nameSheet() {
+  return `<div class="sheet-h"><h2>Your name</h2><button class="btn sm ghost" data-act="close-sheet">Cancel</button></div>
+    <p class="hint">Shown on your player card and its share image. Stays on this device.</p>
+    <div class="field"><input id="nm" class="input" maxlength="28" autocomplete="nickname" data-name-in value="${esc(lifterName())}" placeholder="e.g. Jordan" aria-label="Name"></div>
+    <button class="btn primary big" data-act="name-save">Save</button>`;
+}
+
 // ================================================================ TRENDS
 function trendsView() {
   const tm = ui.trendsMonth || L.monthKey(todayStr());
@@ -900,7 +1223,7 @@ function trendsView() {
     const p = L.seasonPace(A, todayStr(), L.focusFor(db.meta, i));
     return `<div class="row-btn"><span>Season ${i + 1} <span class="badge accent">current</span><span class="sub">${plural(p.daysLeft, 'day')} left · ${p.sessionCount} sessions</span></span><span class="r">${pct(p.overallPct)} <span class="sub">vs +${A.settings.cbePct}% bar</span></span></div>`;
   }).reverse().join('');
-  return `<div class="title-row"><h1>Trends</h1></div>
+  return `<div class="title-row"><button class="link" data-act="tab" data-tab="career">‹ Career</button></div><div class="title-row"><h1>Trends</h1></div>
     <div class="top-row"><button class="btn sm" data-act="trend-month" data-d="-1" aria-label="Previous month">‹</button><b>${esc(monthLabel(tm))}</b><button class="btn sm" data-act="trend-month" data-d="1" aria-label="Next month" ${tm >= L.monthKey(todayStr()) ? 'disabled' : ''}>›</button></div>
     <h2>vs ${esc(monthLabel(lm))}</h2>
     ${c.countA || c.countB ? `${tiles(c)}${ids.length ? table(c, monthLabel(lm).split(' ')[0]) : ''}` : '<p class="hint">No sessions in either month yet.</p>'}
@@ -978,6 +1301,7 @@ function liftDetailHTML(id) {
       <div class="legend"><span class="key"><span class="sw" style="background:var(--s1)"></span>Lift score</span><span class="key"><span class="sw" style="background:var(--ref)"></span>Number before session</span>${seasonSegs.length ? '<span class="key"><span class="sw" style="background:var(--s3);height:3px"></span>Season average</span>' : ''}${tagged.length ? '<span class="key"><span class="sw dot" style="background:var(--s2)"></span>Tagged session</span>' : ''}</div></div>
     <div class="card chart-card"><h3>Heaviest set and estimated 1RM (lb)</h3>${chartB}
       <div class="legend"><span class="key"><span class="sw" style="background:var(--s1)"></span>Heaviest working set</span><span class="key"><span class="sw" style="background:var(--s2)"></span>Est. 1RM (Epley)</span></div></div>
+    ${(() => { const bt = C.bestsTimeline(P).reverse(); return bt.length ? `<h3>Career bests <span class="muted">${bt.length}</span></h3><div class="card tight"><ul class="list">${bt.map((b, i) => `<li><span>${i === 0 ? '🏆 ' : ''}<b>${fw(b.w)} × ${b.r}</b></span><span class="muted">${dLabel(b.date, true)}</span></li>`).join('')}</ul></div>` : ''; })()}
     <h3>Sessions</h3>
     ${rows ? `<div class="t-wrap"><table class="t"><thead><tr><th>Date</th><th style="text-align:left">Working sets</th><th>Score</th><th>Number</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="hint">No sessions yet. The seed is your starting number.</p>'}
     <div class="btn-row"><button class="btn" data-act="edit-lift" data-id="${id}">Edit lift</button></div>`;
@@ -1087,6 +1411,7 @@ function settingsView() {
     <button class="row-btn" data-act="set-page" data-p="lifts"><span>All lifts<span class="sub">${activeLiftIds().length} active · sets, reps, increments, equipment</span></span><span class="chev">›</span></button>
     <button class="row-btn" data-act="set-page" data-p="focus"><span>Focus lifts · Season ${seasonIdx() + 1}<span class="sub">${focusNow().map((id) => esc(liftName(id))).join(', ') || 'none'}</span></span><span class="chev">›</span></button>
     <h3>You</h3>
+    <button class="row-btn" data-act="name-edit"><span>Name<span class="sub">${lifterName() ? esc(lifterName()) : 'Not set · shown on your player card'}</span></span><span class="chev">›</span></button>
     <div class="card"><div class="field"><label for="bw">Bodyweight (lb)</label><input id="bw" class="input" inputmode="decimal" data-setting="bodyweight" value="${esc(db.settings.bodyweight ?? '')}" placeholder="optional"></div>
       <p class="hint small">Scores bodyweight lifts (load = bodyweight + added). Saved with each session; stays on this device.</p></div>
     <h3>Gym</h3>
@@ -1096,7 +1421,8 @@ function settingsView() {
     <h3>Rules</h3>
     <button class="row-btn" data-act="set-page" data-p="rules"><span>CBE defaults<span class="sub">Season ${S.seasonWeeks} wk · number window ${S.numberWindow} · Behind after ${S.behindAfter} · slip ${S.effortSlipPoints} pts · gate ${eff(S.effortGate)}</span></span><span class="chev">›</span></button>
     <h3>Plates</h3>
-    <div class="card"><p class="hint" style="margin-top:0">Plates your gym has. Plate-loaded lifts show what to put on each side.</p>
+    <div class="card"><p class="hint" style="margin-top:0">Plates your gym has. Plate-loaded and barbell lifts show what to put on each side.</p>
+      <div class="field"><label for="bar-w">Barbell weight (lb)</label><select id="bar-w" class="input" data-setting="barWeight">${[45, 35, 33, 25, 20, 15].map((v) => `<option value="${v}" ${barW() === v ? 'selected' : ''}>${v} lb</option>`).join('')}</select></div>
       <div class="chips">${L.PLATE_SIZES.map((p) => `<button class="chip ${myPlates().includes(p) ? 'on' : ''}" data-act="plate-toggle" data-p="${p}" aria-pressed="${myPlates().includes(p)}">${fw(p)}</button>`).join('')}</div></div>
     <h3>Backup</h3>
     <div class="card"><p class="hint" style="margin-top:0">Last backup: <b>${lastExp}</b>. Your data lives only on this phone, so export regularly and keep the file in iCloud Drive, Google Drive, or email.</p>
@@ -1367,21 +1693,67 @@ const ACT = {
     closeSheet(); render(); launchChecks({ review: false });
   },
   'confirm-yes'() { settleConfirm(true); },
+  'share-card'() { shareCard(); },
+  'name-edit'() { openSheet(nameSheet(), 'name'); },
+  async 'name-save'() {
+    const v = ($('[data-name-in]') || {}).value || '';
+    db.settings.name = v.replace(/\s+/g, ' ').trim().slice(0, 28);
+    await saveKV('settings'); closeSheet(); render(); toast(db.settings.name ? 'Name saved.' : 'Name cleared.');
+  },
   'confirm-no'() { settleConfirm(false); },
   // setup
   'setup-step'(el) {
     const step = +el.dataset.step;
-    if (step === 2) { const errs = validateSetup(); if (errs.length) { showSetupErrors(errs); return; } }
+    if (step === 2 && !ui.setup.template) { toast('Pick a split first'); return; }
+    if (step === 3 && !db.routine.days.some((d) => d.liftIds.length)) { toast('Add at least one lift'); return; }
+    if (step === 4) { const errs = validateSetup(); if (errs.length) { showSetupErrors(errs); return; } }
     ui.setup.step = step; saveSetupSoon(); render(); window.scrollTo(0, 0);
   },
+  async 'setup-template'(el) {
+    const id = el.dataset.id;
+    if (ui.setup.template === id) return;
+    db.routine = routineFromTemplate(id);
+    ui.setup.template = id;
+    initSetup(); await saveKV('routine'); saveSetupSoon(); render();
+  },
+  async 'su-lift-remove'(el) {
+    const d = dayById(el.dataset.day); d.liftIds = d.liftIds.filter((x) => x !== el.dataset.id);
+    if (!db.routine.days.some((x) => x.liftIds.includes(el.dataset.id))) delete db.routine.lifts[el.dataset.id];
+    initSetup(); await saveKV('routine'); saveSetupSoon(); render();
+  },
+  async 'su-lift-add'(el) {
+    const box = el.closest('[data-add-day]');
+    const val = (k) => box.querySelector(`[data-na="${k}"]`).value;
+    const name = val('name').replace(/\s+/g, ' ').trim().slice(0, 40);
+    const sets = parseInt(val('sets'), 10), reps = parseInt(val('reps'), 10);
+    if (!name) { toast('Name the lift first'); box.querySelector('[data-na="name"]').focus(); return; }
+    if (!(sets >= 1 && sets <= 10) || !(reps >= 1 && reps <= 50)) { toast('Sets 1–10, reps 1–50'); return; }
+    const id = liftIdFor(name, db.routine.lifts);
+    db.routine.lifts[id] = makeLift(id, name, L.EQUIPMENT.includes(val('eq')) ? val('eq') : 'dumbbell', sets, reps);
+    dayById(el.dataset.day).liftIds.push(id);
+    initSetup(); await saveKV('routine'); saveSetupSoon(); render();
+    const nb = document.querySelector(`[data-add-day="${CSS.escape(el.dataset.day)}"] [data-na="name"]`); if (nb) nb.focus();
+  },
+  async 'su-day-add'() {
+    const id = liftIdFor(`day-${db.routine.days.length + 1}`, Object.fromEntries(db.routine.days.map((d) => [d.id, 1])));
+    db.routine.days.push({ id, name: `Day ${db.routine.days.length + 1}`, liftIds: [] });
+    await saveKV('routine'); render();
+  },
+  async 'su-day-remove'(el) {
+    if (db.routine.days.length <= 1) return;
+    const d = dayById(el.dataset.id);
+    db.routine.days = db.routine.days.filter((x) => x.id !== d.id);
+    d.liftIds.forEach((id) => { if (!db.routine.days.some((x) => x.liftIds.includes(id))) delete db.routine.lifts[id]; });
+    initSetup(); await saveKV('routine'); saveSetupSoon(); render();
+  },
   'setup-focus'(el) { toggleIn(ui.setup.focus, el.dataset.id, 5); saveSetupSoon(); render(); },
-  'setup-finish'() { const errs = validateSetup(); if (errs.length) { ui.setup.step = 1; render(); showSetupErrors(errs); return; } finishSetup(); },
+  'setup-finish'() { const errs = validateSetup(); if (errs.length) { ui.setup.step = 3; render(); showSetupErrors(errs); return; } finishSetup(); },
   // today
   async 'switch-day'(el) {
     const id = el.dataset.id;
     if (db.draft && id === db.draft.dayId) return;
     if (draftHasDone() && !(await confirmSheet('Switch day?', 'Sets you marked done in this session will be cleared.', 'Switch'))) return;
-    db.draft = newDraft(id); await saveDraftNow(); render(); window.scrollTo(0, 0);
+    db.draft = newDraft(id); ui.open = {}; await saveDraftNow(); render(); window.scrollTo(0, 0);
   },
   async 'discard-draft'() {
     if (!(await confirmSheet('Discard this session?', 'Everything logged in it will be cleared.', 'Discard', true))) return;
@@ -1393,11 +1765,12 @@ const ACT = {
     const d = +el.dataset.d;
     if (el.dataset.f === 'w') { const inc = Number(lift(c.id).increment) || 5; c.s.w = Math.max(0, L.rw((num(c.s.w) ?? 0) + d * inc)); }
     else c.s.r = Math.max(0, (num(c.s.r) ?? 0) + d);
-    saveDraftNow(); rerenderCard(c.id);
+    saveDraftNow(); rerenderCard(c.id); patchHero();
   },
   'toggle-done'(el) {
     const c = rowCtx(el);
     syncRow(c.row, c.s);
+    const wasComplete = liftComplete(c.id);
     if (!c.s.done) {
       if (num(c.s.w) === null || !(num(c.s.r) > 0)) { toast('Enter weight and reps first'); return; }
       c.s.done = true;
@@ -1413,8 +1786,19 @@ const ACT = {
         }
       }
     } else c.s.done = false;
-    saveDraftNow(); rerenderCard(c.id);
+    const nowComplete = liftComplete(c.id);
+    if (c.kind === 'work' && !wasComplete && nowComplete) {
+      // the lift is finished: fold it, mark the moment, and bring the next lift up
+      ui.open = ui.open || {}; delete ui.open[c.id];
+      ui.justDone = c.id;
+      if (navigator.vibrate && liftHit(c.id)) navigator.vibrate([12, 40, 12, 40, 24]);
+    }
+    saveDraftNow(); rerenderCard(c.id); patchHero();
+    if (c.kind === 'work' && c.s.done) setTimeout(() => goNext(c.id, nowComplete && !wasComplete), 60);
+    setTimeout(() => { if (ui.justDone === c.id) ui.justDone = null; }, 1500);
   },
+  expand(el) { ui.open = ui.open || {}; ui.open[el.dataset.id] = true; rerenderCard(el.dataset.id); },
+  collapse(el) { if (ui.open) delete ui.open[el.dataset.id]; rerenderCard(el.dataset.id); },
   'rest-adj'(el) {
     const r = db.draft && db.draft.rest; if (!r) return;
     const d = +el.dataset.d * 1000;
@@ -1425,7 +1809,7 @@ const ACT = {
   async 'rest-sound'() { db.settings.restSound = !restSound(); await saveKV('settings'); render(); },
   'add-set'(el) { const dl = db.draft.lifts[el.dataset.id]; const last = dl.work[dl.work.length - 1] || { w: 0, r: 10 }; dl.work.push({ w: last.w, r: last.r, done: false }); saveDraftNow(); rerenderCard(el.dataset.id); },
   'remove-set'(el) { const dl = db.draft.lifts[el.dataset.id]; if (dl.work.length > dl.prescribed) dl.work.pop(); saveDraftNow(); rerenderCard(el.dataset.id); },
-  skip(el) { const dl = db.draft.lifts[el.dataset.id]; dl.skipped = !dl.skipped; saveDraftNow(); rerenderCard(el.dataset.id); },
+  skip(el) { const dl = db.draft.lifts[el.dataset.id]; dl.skipped = !dl.skipped; saveDraftNow(); rerenderCard(el.dataset.id); patchHero(); },
   async hold(el) {
     const id = el.dataset.id, lf = lift(id), dl = db.draft.lifts[id];
     if (!lf.hold) { lf.hold = { sets: deep(dl.target), since: todayStr() }; dl.held = true; toast('Held: this target repeats and misses don\'t count.'); }
@@ -1626,6 +2010,7 @@ function onInput(e) {
     return;
   }
   if (t.hasAttribute('data-su-bw')) { ui.setup.bw = t.value; saveSetupSoon(); return; }
+  if (t.hasAttribute('data-su-name')) { ui.setup.name = t.value; saveSetupSoon(); return; }
   if (t.dataset.ef && ui.form) { ui.form[t.dataset.ef] = t.value; return; }
   if (t.dataset.fw !== undefined && ui.form) { ui.form.work[+t.dataset.fw][t.dataset.k] = t.value; return; }
   if (t.dataset.fr !== undefined && ui.form) { ui.form.ramp[+t.dataset.fr][t.dataset.k] = t.value; return; }
@@ -1646,11 +2031,13 @@ async function onChange(e) {
     await saveKV('settings'); if (!db.settings.restSec) stopRest();
     toast(db.settings.restSec ? `Rest timer: ${clock(db.settings.restSec * 1000)}` : 'Rest timer off'); return;
   }
+  if (t.dataset.setting === 'barWeight') { const v = parseInt(t.value, 10); db.settings.barWeight = v > 0 ? v : 45; await saveKV('settings'); render(); toast(`Bar: ${db.settings.barWeight} lb`); return; }
   if (t.dataset.setting === 'bodyweight') {
     const v = num(t.value);
     db.settings.bodyweight = v !== null && v > 0 ? v : null;
     await saveKV('settings'); recompute(); toast('Bodyweight saved.'); return;
   }
+  if (t.dataset.suDay) { const d = dayById(t.dataset.suDay); if (d) { d.name = t.value.replace(/\s+/g, ' ').trim().slice(0, 24) || d.name; await saveKV('routine'); } return; }
   if (t.dataset.dayname) { const d = dayById(t.dataset.dayname); d.name = t.value.trim() || d.name; await saveKV('routine'); return; }
   if (t.dataset.addExisting && t.value) {
     const d = dayById(t.dataset.addExisting); const lf = lift(t.value);
@@ -1715,6 +2102,8 @@ async function boot() {
     return;
   }
   recompute();
+  // home-screen shortcuts open a tab (manifest "shortcuts")
+  try { const t = new URLSearchParams(location.search).get('tab'); if (t && ['today', 'history', 'career', 'review', 'settings'].includes(t)) ui.tab = t; } catch { /* ignore */ }
   render();
   if (db.draft && db.draft.rest) showRest();
   launchChecks();

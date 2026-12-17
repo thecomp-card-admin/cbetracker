@@ -5,6 +5,9 @@ A lifting tracker built on Pat Riley's **Career Best Effort** program.
 - **Every session:** each lift's target is one small step past your best at your current weight.
 - **Every 8-week season:** a lift earns a CBE when its average lift score is at least 1% above its best before.
 - **Always:** a lift is flagged **Behind** when it falls below its own number two sessions in a row.
+- **Your career:** a player card, rank and badges earned from the numbers, with a shareable card image.
+
+New lifters pick a starter split at setup and edit its lifts before entering their numbers.
 
 The app is plain HTML, CSS, and JavaScript with no build step, framework, or CDN. It works offline as an installable web app. All data stays on your phone in IndexedDB. This repo has no accounts, no backend, and no personal data; you enter your working weights on first launch.
 
@@ -14,7 +17,9 @@ The app is plain HTML, CSS, and JavaScript with no build step, framework, or CDN
 |---|---|
 | `index.html`, `styles.css`, `app.js` | The app (UI) |
 | `logic.js` | Every progression and CBE rule. Pure functions with no DOM access. |
-| `routine.js` | Default routine: lifts, sets, rep ranges, and increments, with no weights |
+| `career.js` | Career: rank, badges, career line, signature lift. Pure functions, built from `logic.js` output. |
+| `routine.js` | Starter splits (body-part, upper/lower, push/pull/legs, full body, blank): lifts, sets, rep ranges, increments, no weights |
+| `fonts/` | Barlow Condensed (SIL OFL), self-hosted |
 | `store.js` | IndexedDB storage |
 | `desk.js` | Optional desk-hub link (off by default; see below) |
 | `sw.js`, `manifest.webmanifest`, `*.png` | Offline cache, install metadata, and icons |

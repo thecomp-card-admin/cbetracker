@@ -3,6 +3,8 @@
 // Browser: open tests.html (also linked from Settings in the app)
 import * as L from './logic.js';
 import * as D from './desk.js';
+import * as C from './career.js';
+import * as R from './routine.js';
 
 const results = [];
 let current = '';
@@ -802,6 +804,116 @@ test('desk: config is off unless https URL and key are both set; redaction strip
   eq(D.cleanHubUrl('  https://h.example:9443/abc  '), 'https://h.example:9443/abc/');
   eq(D.cleanHubUrl('ftp://x'), '');
   eq(D.redactSettings({ a: 1, hubUrl: 'u', hubKey: 'k' }), { a: 1 });
+});
+
+
+// ---------------------------------------------------------------- career (rank, badges, career line)
+function careerHistory({ n = 30, every = 2, start = '2026-01-05', miss = () => false, effort = () => true } = {}) {
+  const routine = { days: [{ id: 'a', name: 'A', liftIds: ['press', 'curl', 'fly'] }], lifts: {
+    press: mkLift('press', 'plate', 2, 100, [10, 10]),
+    curl: mkLift('curl', 'dumbbell', 3, 25, [10, 10, 10]),
+    fly: mkLift('fly', 'machine', 3, 80, [10, 10, 10]),
+  } };
+  const sessions = [];
+  for (let k = 0; k < n; k++) {
+    const date = L.addDays(start, k * every);
+    const A = L.analyze({ settings: {}, routine, sessions, events: [], meta: {} }, date);
+    const lifts = routine.days[0].liftIds.map((id) => {
+      const target = A.perLift[id].target.sets;
+      const work = target.map((t, i) => ({ w: t.w, r: miss(k, id) && i === target.length - 1 ? t.r - 2 : t.r, done: true }));
+      return { liftId: id, status: 'done', held: false, target, prescribed: routine.lifts[id].sets, work, ramp: [], drop: [] };
+    });
+    const e = effort(k);
+    sessions.push({ id: `s${k}`, date, finishedAt: k, dayId: 'a', dayName: 'A', bw: null, tags: [], note: '', effort: { clean: e, nearFailure: e, attempted: true }, lifts });
+  }
+  return { routine, sessions };
+}
+const careerAt = (h, today) => C.career(L.analyze({ settings: {}, routine: h.routine, sessions: h.sessions, events: [], meta: {} }, today), today);
+test('career: weekStart is the Monday; weekStreak never breaks on the week in progress', () => {
+  eq(C.weekStart('2026-12-17'), '2026-12-14');
+  eq(C.weekStart('2026-12-14'), '2026-12-14');
+  eq(C.weekStart('2026-12-20'), '2026-12-14');
+  const d = ['2026-11-23', '2026-11-25', '2026-11-27', '2026-11-30', '2026-12-02', '2026-12-04', '2026-12-07', '2026-12-08', '2026-12-10'];
+  eq(C.weekStreak(d, '2026-12-15', 3).weeks, 3, 'this week has 0 so far: streak holds at 3');
+  eq(C.weekStreak([...d, '2026-12-14', '2026-12-15', '2026-12-16'], '2026-12-16', 3).weeks, 4);
+  eq(C.weekStreak(['2026-11-23', '2026-11-25', '2026-11-27'], '2026-12-16', 3).weeks, 0, 'a missed full week breaks it');
+  eq(C.weekStreak(d, '2026-12-15', 3).best, 3);
+});
+test('career: empty history earns nothing; Rookie', () => {
+  const c = careerAt({ routine: careerHistory({ n: 0 }).routine, sessions: [] }, '2026-12-17');
+  eq(c.earnedCount, 0);
+  eq([c.rank.id, c.rankSince, c.sessions, c.signature], ['rookie', null, 0, null]);
+});
+test('career: badges carry the date they were earned', () => {
+  const h = careerHistory({ n: 30 });
+  const c = careerAt(h, '2026-12-17');
+  const b = Object.fromEntries(c.badges.map((x) => [x.id, x.earned]));
+  eq(b['day-one'], '2026-01-05');
+  eq(b['sessions-25'], h.sessions[24].date);
+  eq(b['clean-sweep'], '2026-01-05', 'every target hit on day one');
+  eq(b['all-in'], h.sessions[4].date, '5th session in a row with 3/3 effort');
+  eq(b['sessions-100'], null);
+  eq(c.sessions, 30);
+  ok(c.hitPct === 100);
+});
+test('career: a missed effort check resets the All in run; misses block Clean sweep', () => {
+  const h = careerHistory({ n: 8, effort: (k) => k !== 3, miss: () => true });
+  const b = Object.fromEntries(careerAt(h, '2026-12-17').badges.map((x) => [x.id, x.earned]));
+  eq(b['all-in'], null, 'runs are 3 and 4 long');
+  eq(b['clean-sweep'], null);
+});
+test('career: finished season with +1% and effort earns a season CBE and All-Star', () => {
+  const h = careerHistory({ n: 30 });
+  const c = careerAt(h, L.addDays('2026-01-05', 60));
+  ok(c.line.length === 2 && c.line[0].done && !c.line[1].done, 'season 1 finished, season 2 running');
+  eq(c.line[0].cbe, true);
+  eq([c.seasonCBEs, c.rank.id, c.rank.next.id], [1, 'allstar', 'mvp']);
+  eq(c.rankSince, c.line[0].end);
+  const b = Object.fromEntries(c.badges.map((x) => [x.id, x.earned]));
+  eq(b['season-cbe'], c.line[0].end);
+  eq(b['full-season'], c.line[0].end);
+});
+test('career: season in progress gives no verdict and no rank-up', () => {
+  const h = careerHistory({ n: 10 });
+  const c = careerAt(h, h.sessions[9].date);
+  eq([c.line.length, c.line[0].done, c.line[0].cbe, c.rank.id], [1, false, null, 'rookie']);
+  eq(c.line[0].sessions, 10);
+});
+test('career: bests timeline matches the career-best count; newlyEarned diffs badges', () => {
+  const h = careerHistory({ n: 12 });
+  const A = L.analyze({ settings: {}, routine: h.routine, sessions: h.sessions, events: [], meta: {} }, '2026-12-17');
+  const c = C.career(A, '2026-12-17');
+  const total = Object.values(A.perLift).reduce((a, P) => a + C.bestsTimeline(P).length, 0);
+  eq(total, c.bests);
+  const before = careerAt({ routine: h.routine, sessions: h.sessions.slice(0, 4) }, '2026-12-17');
+  const after = careerAt({ routine: h.routine, sessions: h.sessions.slice(0, 5) }, '2026-12-17');
+  eq(C.newlyEarned(before, after).map((b) => b.id), ['all-in']);
+  eq(C.newlyEarned(null, before).map((b) => b.id).includes('day-one'), true);
+});
+
+
+test('barbell: total weight, sets move together, plates per side after the bar', () => {
+  eq(L.family('barbell'), 'together');
+  eq(L.equipmentDefaults('barbell'), { repMin: 8, repMax: 10, increment: 5 });
+  const lf = mkLift('bench', 'barbell', 3, 135, [10, 10, 10]);
+  eq(L.computeTarget(lf.seed.sets, lf).sets, sets(140, [8, 8, 8]), 'top of range: +5 lb, back to 8');
+  eq(L.perSideLoad('barbell', 135), 45);
+  eq(L.perSideLoad('barbell', 45), 0);
+  eq(L.perSideLoad('barbell', 100, 35), 32.5);
+  eq(L.perSideLoad('plate', 90), 90, 'plate-loaded is already per side');
+  eq(L.perSideLoad('cable', 90), 0);
+});
+test('templates: every starter split builds a valid routine with unique slug ids', () => {
+  for (const t of R.TEMPLATES) {
+    const r = R.routineFromTemplate(t.id);
+    const ids = r.days.flatMap((d) => d.liftIds);
+    eq(new Set(ids).size, ids.length, `${t.id} ids unique`);
+    ok(ids.every((id) => /^[a-z0-9-]+$/.test(id) && r.lifts[id] && L.EQUIPMENT.includes(r.lifts[id].equipment)), `${t.id} lifts valid`);
+    eq(r.days.length, t.days, `${t.id} day count`);
+  }
+  eq(JSON.stringify(R.defaultRoutine()), JSON.stringify(R.routineFromTemplate('split4')), 'default routine unchanged');
+  eq(R.liftIdFor('Bench Press!', { 'bench-press': {} }), 'bench-press-2');
+  eq(R.liftIdFor('  ', {}), 'lift');
 });
 
 // ---------------------------------------------------------------- run + report

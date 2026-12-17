@@ -6,9 +6,9 @@ export const EPS = 1e-9;
 
 // ---------------------------------------------------------------- constants
 
-export const EQUIPMENT = ['plate', 'machine', 'cable', 'dumbbell', 'bodyweight'];
+export const EQUIPMENT = ['barbell', 'plate', 'machine', 'cable', 'dumbbell', 'bodyweight'];
 export const EQUIPMENT_LABEL = {
-  plate: 'Plate-loaded', machine: 'Machine', cable: 'Cable',
+  barbell: 'Barbell', plate: 'Plate-loaded', machine: 'Machine', cable: 'Cable',
   dumbbell: 'Dumbbell', bodyweight: 'Bodyweight',
 };
 
@@ -39,11 +39,12 @@ export const DEFAULT_SETTINGS = {
 };
 
 export function family(equipment) {
-  return equipment === 'plate' || equipment === 'machine' ? 'together' : 'single';
+  return equipment === 'plate' || equipment === 'machine' || equipment === 'barbell' ? 'together' : 'single';
 }
 
 export function equipmentDefaults(equipment) {
   switch (equipment) {
+    case 'barbell': return { repMin: 8, repMax: 10, increment: 5 }; // total weight on the bar
     case 'plate': return { repMin: 10, repMax: 10, increment: 2.5 };
     case 'machine': return { repMin: 10, repMax: 12, increment: 5 };
     case 'dumbbell': return { repMin: 10, repMax: 12, increment: 5 };
@@ -698,6 +699,13 @@ export function platesFor(weight, available = DEFAULT_PLATES) {
   for (let x = v; x > 0; x -= pick[x]) out.push(pick[x] / U);
   out.sort((a, b) => b - a);
   return { plates: out, rest: rw((target - v) / U) };
+}
+
+/** Per-side load for a target: plate-loaded lifts are logged per side; barbells as the total with the bar. */
+export function perSideLoad(equipment, w, bar = 45) {
+  const n = Number(w) || 0;
+  if (equipment === 'barbell') return n > bar ? rw((n - bar) / 2) : 0;
+  return equipment === 'plate' ? n : 0;
 }
 
 /** "45 + 5 + 2.5" (or "2 × 45 + 10"), "" for nothing. */
