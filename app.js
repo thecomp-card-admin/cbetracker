@@ -106,14 +106,39 @@ function toast(msg, opts = {}) {
   clearTimeout(toastTimer);
   if (!opts.sticky) toastTimer = setTimeout(() => { el.hidden = true; }, opts.ms || 2600);
 }
+let sheetReturn = null; // selector of the control to refocus when the sheet closes (the page may re-render)
+let refocusSel = null;
+const selOf = (a) => (a && a.dataset && a.dataset.act ? `[data-act="${a.dataset.act}"]${['k', 't', 'i', 'li', 'id', 'tab', 'p'].map((k) => (a.dataset[k] !== undefined ? `[data-${k}="${CSS.escape(a.dataset[k])}"]` : '')).join('')}` : null);
+function refocus() {
+  if (!refocusSel) return;
+  try { const el = document.querySelector(refocusSel); if (el && !el.closest('[hidden]')) el.focus({ preventScroll: true }); } catch { /* ignore */ }
+  refocusSel = null;
+}
+function focusFirst(root) {
+  try {
+    const h = root.querySelector('h1, h2');
+    if (h) { h.setAttribute('tabindex', '-1'); h.focus({ preventScroll: true }); return; }
+    const b = root.querySelector('button, [href], input, select, textarea');
+    if (b) b.focus({ preventScroll: true });
+  } catch { /* focus is best effort */ }
+}
 function openSheet(html, name = 'sheet') {
   const el = $('#sheet');
+  if (!ui.sheet && document.activeElement && document.activeElement !== document.body) sheetReturn = selOf(document.activeElement);
+  const wasOpen = !!ui.sheet;
   ui.sheet = name;
+  // re-rendering an open sheet (finish checklist, edit) keeps keyboard focus on the same control
+  const a = wasOpen && el.contains(document.activeElement) ? document.activeElement : null;
+  const sel = selOf(a);
   el.innerHTML = `<div class="sheet-inner">${html}</div>`;
+  if (sel) { const again = el.querySelector(sel); if (again) again.focus({ preventScroll: true }); }
   el.hidden = false;
   el.scrollTop = 0;
   document.body.style.overflow = 'hidden';
+  const h = el.querySelector('h1, h2');
+  if (h) { if (!h.id) h.id = 'sheet-title'; el.setAttribute('aria-labelledby', h.id); }
   bindCharts(el);
+  if (!wasOpen) focusFirst(el);
 }
 function closeSheet() {
   const el = $('#sheet');
@@ -121,18 +146,29 @@ function closeSheet() {
   el.innerHTML = '';
   ui.sheet = null;
   document.body.style.overflow = '';
+  refocusSel = sheetReturn; sheetReturn = null;
+  setTimeout(refocus, 0); // after any redraw that follows the close
 }
 let confirmResolve = null;
+let confirmReturn = null;
 function confirmSheet(title, body, yes = 'Confirm', danger = false) {
   return new Promise((resolve) => {
     confirmResolve = resolve;
     const el = $('#confirm');
     el.innerHTML = `<div class="sheet-inner"><h2>${esc(title)}</h2><p class="hint">${esc(body)}</p>
       <div class="btn-row"><button class="btn" data-act="confirm-no">Cancel</button><button class="btn ${danger ? 'danger' : 'primary'}" data-act="confirm-yes">${esc(yes)}</button></div></div>`;
+    confirmReturn = document.activeElement;
     el.hidden = false;
+    const h = el.querySelector('h2'); h.id = 'confirm-title'; el.setAttribute('aria-labelledby', 'confirm-title');
+    const no = el.querySelector('[data-act="confirm-no"]'); if (no) no.focus({ preventScroll: true });
   });
 }
-function settleConfirm(v) { $('#confirm').hidden = true; if (confirmResolve) { const r = confirmResolve; confirmResolve = null; r(v); } }
+function settleConfirm(v) {
+  $('#confirm').hidden = true;
+  const back = confirmReturn; confirmReturn = null;
+  try { if (back && document.contains(back)) back.focus({ preventScroll: true }); } catch { /* ignore */ }
+  if (confirmResolve) { const r = confirmResolve; confirmResolve = null; r(v); }
+}
 
 // ================================================================ render root
 function render() {
@@ -154,6 +190,7 @@ function render() {
   else html = settingsView();
   main.innerHTML = html;
   bindCharts(main);
+  refocus();
 }
 const ICONS = {
   today: '<path d="M6.5 7v10M3.5 9.5v5M17.5 7v10M20.5 9.5v5M6.5 12h11"/>',
@@ -349,7 +386,7 @@ function seasonChip() {
 function todayView() {
   const d = ensureDraft();
   const day = dayById(d.dayId);
-  const chips = db.routine.days.map((x) => `<button class="chip ${x.id === d.dayId ? 'on' : ''}" data-act="switch-day" data-id="${x.id}">${esc(x.name)}</button>`).join('');
+  const chips = db.routine.days.map((x) => `<button class="chip ${x.id === d.dayId ? 'on' : ''}" data-act="switch-day" data-id="${x.id}" aria-pressed="${x.id === d.dayId}">${esc(x.name)}</button>`).join('');
   const banners = [];
   const unseen = unseenSeasonEnd();
   if (unseen >= 0) banners.push(`<div class="banner accent"><span class="ico">🏁</span><div class="grow">Season ${unseen + 1} is over. See your CBE results.</div><button class="btn sm" data-act="open-season-end" data-i="${unseen}">Open</button></div>`);
@@ -360,7 +397,7 @@ function todayView() {
   const cards = ids.map((id) => liftCard(id)).join('') || `<div class="card"><p class="hint">No lifts on this day yet. Add some in Settings → Days &amp; lifts.</p></div>`;
   return `<header class="top">
       <div class="top-row"><div class="eyebrow">Next up</div>${seasonChip()}</div>
-      <div class="day-chips" role="tablist" aria-label="Training day">${chips}</div>
+      <div class="day-chips" role="group" aria-label="Training day">${chips}</div>
     </header>
     ${banners.join('')}
     <div class="cards">${cards}</div>
@@ -430,7 +467,7 @@ function liftCard(id) {
       <button class="btn" data-act="add-set" data-id="${id}">+ Set</button>${extra}
       <button class="btn ${dl.held ? 'on' : ''}" data-act="hold" data-id="${id}" aria-pressed="${dl.held}">Hold</button>
       <button class="btn" data-act="skip" data-id="${id}">Skip</button>
-      <span class="live" id="live-${id}">${liveHTML(id)}</span>
+      <span class="live" id="live-${id}" aria-live="polite">${liveHTML(id)}</span>
     </div></section>`;
 }
 function liveHTML(id) {
@@ -1481,7 +1518,24 @@ document.addEventListener('click', (e) => {
 });
 document.addEventListener('input', onInput);
 document.addEventListener('change', (e) => { onChange(e).catch((err) => toast(`Something went wrong: ${err.message || err}`)); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('input.num, .input')) e.target.blur(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.matches('input.num, .input')) { e.target.blur(); return; }
+  const confirmOpen = !$('#confirm').hidden;
+  if (e.key === 'Escape') {
+    if (confirmOpen) { e.preventDefault(); settleConfirm(false); return; }
+    if (ui.sheet) { e.preventDefault(); ACT['close-sheet'](); }
+    return;
+  }
+  if (e.key === 'Tab' && (confirmOpen || ui.sheet)) {
+    const box = confirmOpen ? $('#confirm') : $('#sheet');
+    const f = [...box.querySelectorAll('button:not([disabled]), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter((x) => x.offsetParent !== null);
+    if (!f.length) return;
+    const first = f[0], last = f[f.length - 1];
+    if (!box.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+    else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  }
+});
 document.addEventListener('pointerdown', (e) => {
   if (e.target.closest('.chart-wrap')) return;
   document.querySelectorAll('.chart-wrap .tip').forEach((t) => { t.hidden = true; });

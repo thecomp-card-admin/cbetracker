@@ -9,7 +9,7 @@
   --line-2: #383835;
   --text: #ffffff;
   --text-2: #c3c2b7;
-  --muted: #898781;
+  --muted: #9c9a93; /* 4.5:1+ on every surface (was #898781: 3.7:1 on surface-3) */
   --accent: #6a5cdf;
   --accent-ink: #ffffff;
   --accent-soft: rgba(144, 133, 233, 0.16);
@@ -49,6 +49,10 @@ body {
 }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; touch-action: manipulation; }
+/* Keyboard focus: visible ring on everything tappable (pointer taps don't show it). */
+:focus { outline: none; }
+:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; border-radius: 8px; }
+.sheet h1:focus, .sheet h2:focus { outline: none; }
 a { color: var(--accent-line); }
 h1 { font-size: 26px; line-height: 1.15; margin: 8px 0 10px; letter-spacing: -0.01em; }
 h2 { font-size: 19px; margin: 22px 0 10px; letter-spacing: -0.005em; }
