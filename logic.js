@@ -671,6 +671,45 @@ export function nextDayId(rotation, lastDayId) {
   return i < 0 ? rotation[0] : rotation[(i + 1) % rotation.length];
 }
 
+// ---------------------------------------------------------------- plate math
+
+export const PLATE_SIZES = [55, 45, 35, 25, 15, 10, 5, 2.5, 1.25];
+export const DEFAULT_PLATES = [45, 35, 25, 10, 5, 2.5];
+
+/**
+ * Plates for one side of a plate-loaded lift (weight is logged per side, no bar).
+ * Fewest plates that make the weight exactly (heaviest first). If no mix is exact, the closest load
+ * under it, with `rest` = what's missing. Returns { plates: [45, 5, 2.5], rest }.
+ */
+export function platesFor(weight, available = DEFAULT_PLATES) {
+  const U = 4; // quarter-pound units, so 1.25 is a whole number
+  const target = Math.round((Number(weight) || 0) * U);
+  const sizes = [...new Set((available || []).map((x) => Math.round(Number(x) * U)).filter((x) => x > 0))].sort((a, b) => b - a);
+  if (target <= 0 || !sizes.length || target > 4000 * U) return { plates: [], rest: target > 0 ? rw(target / U) : 0 };
+  // best[v] = fewest plates summing to v; pick[v] = the plate used last
+  const best = new Array(target + 1).fill(Infinity), pick = new Array(target + 1).fill(0);
+  best[0] = 0;
+  for (let v = 1; v <= target; v++) {
+    for (const p of sizes) if (p <= v && best[v - p] + 1 < best[v]) { best[v] = best[v - p] + 1; pick[v] = p; }
+  }
+  let v = target;
+  while (v > 0 && best[v] === Infinity) v--;
+  const out = [];
+  for (let x = v; x > 0; x -= pick[x]) out.push(pick[x] / U);
+  out.sort((a, b) => b - a);
+  return { plates: out, rest: rw((target - v) / U) };
+}
+
+/** "45 + 5 + 2.5" (or "2 × 45 + 10"), "" for nothing. */
+export function fmtPlates(plates) {
+  const groups = [];
+  for (const p of plates) {
+    const g = groups[groups.length - 1];
+    if (g && g.p === p) g.n += 1; else groups.push({ p, n: 1 });
+  }
+  return groups.map((g) => (g.n > 1 ? `${g.n} × ${fmtW(g.p)}` : fmtW(g.p))).join(' + ');
+}
+
 // ---------------------------------------------------------------- formatting helpers (pure)
 
 export function fmtW(w) {

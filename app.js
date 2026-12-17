@@ -422,7 +422,7 @@ function liftCard(id) {
     <div class="lift-stats">
       <div class="kv"><span class="k">Number</span><span class="v">${f1(P.number)}</span></div>
       <div class="kv"><span class="k">Career high</span><span class="v">${esc(chText)}</span>${chSub ? `<span class="k">${esc(chSub)}</span>` : ''}</div>
-      <div class="kv wide"><span class="k">Today's target</span><span class="v target">${esc(fs(dl.target))}${kindTag}</span></div>
+      <div class="kv wide"><span class="k">Today's target</span><span class="v target">${esc(fs(dl.target))}${kindTag}</span>${platesHTML(lf, dl.target)}</div>
     </div>
     ${suggestHTML(id)}
     <div class="sets">${rows.join('')}</div>
@@ -432,6 +432,19 @@ function liftCard(id) {
       <button class="btn" data-act="skip" data-id="${id}">Skip</button>
       <span class="live" id="live-${id}">${liveHTML(id)}</span>
     </div></section>`;
+}
+const myPlates = () => (db.settings && Array.isArray(db.settings.plates) && db.settings.plates.length ? db.settings.plates : L.DEFAULT_PLATES);
+/** Plate-loaded lifts: what to load on each side for each target weight. */
+function platesHTML(lf, sets) {
+  if (lf.equipment !== 'plate' || !sets || !sets.length) return '';
+  const ws = [...new Set(sets.map((s) => L.rw(Number(s.w))))].filter((w) => w > 0);
+  if (!ws.length) return '';
+  const parts = ws.map((w) => {
+    const r = L.platesFor(w, myPlates());
+    const txt = r.plates.length ? L.fmtPlates(r.plates) : '';
+    return `${ws.length > 1 ? `${fw(w)}: ` : ''}${txt || '–'}${r.rest ? ` <span class="warn-ink">(+${fw(r.rest)} short)</span>` : ''}`;
+  });
+  return `<span class="plates">Each side: ${parts.join(' · ')}</span>`;
 }
 function liveHTML(id) {
   const lf = lift(id), dl = db.draft.lifts[id], P = A.perLift[id];
@@ -927,6 +940,9 @@ function settingsView() {
     <h3>You</h3>
     <div class="card"><div class="field"><label for="bw">Bodyweight (lb)</label><input id="bw" class="input" inputmode="decimal" data-setting="bodyweight" value="${esc(db.settings.bodyweight ?? '')}" placeholder="optional"></div>
       <p class="hint small">Scores bodyweight lifts (load = bodyweight + added). Saved with each session; stays on this device.</p></div>
+    <h3>Plates</h3>
+    <div class="card"><p class="hint" style="margin-top:0">Plates your gym has. Plate-loaded lifts show what to put on each side.</p>
+      <div class="chips">${L.PLATE_SIZES.map((p) => `<button class="chip ${myPlates().includes(p) ? 'on' : ''}" data-act="plate-toggle" data-p="${p}" aria-pressed="${myPlates().includes(p)}">${fw(p)}</button>`).join('')}</div></div>
     <h3>Rules</h3>
     <button class="row-btn" data-act="set-page" data-p="rules"><span>CBE defaults<span class="sub">Season ${S.seasonWeeks} wk · number window ${S.numberWindow} · Behind after ${S.behindAfter} · slip ${S.effortSlipPoints} pts · gate ${eff(S.effortGate)}</span></span><span class="chev">›</span></button>
     <h3>Backup</h3>
@@ -1315,6 +1331,14 @@ const ACT = {
     await saveKV('settings'); recompute(); ui.set = { page: null }; render(); toast('Rules saved.');
   },
   async 'rules-reset'() { ['seasonWeeks', 'numberWindow', 'behindAfter', 'effortSlipPoints', 'effortGate'].forEach((k) => { db.settings[k] = L.DEFAULT_SETTINGS[k]; }); await saveKV('settings'); recompute(); render(); toast('Defaults restored.'); },
+  async 'plate-toggle'(el) {
+    const p = Number(el.dataset.p);
+    const cur = myPlates().slice();
+    const i = cur.indexOf(p);
+    if (i >= 0) { if (cur.length === 1) { toast('Keep at least one plate size'); return; } cur.splice(i, 1); } else cur.push(p);
+    db.settings.plates = cur.sort((a, b) => b - a);
+    await saveKV('settings'); render();
+  },
   export() { exportBackup(); },
   import() { $('#import-file').click(); },
   async persist() { db.meta.persist = await store.requestPersist(); await saveKV('meta'); render(); toast(db.meta.persist === 'persistent' ? 'Storage is now persistent.' : 'The browser kept best-effort storage. Install to the home screen and back up regularly.'); },

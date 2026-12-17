@@ -563,6 +563,28 @@ function mkSeasonState() {
   return st;
 }
 
+
+// ================================================================= PLATE MATH
+test('plate math: per-side plates, heaviest first, exact for standard sets', () => {
+  eq(L.platesFor(52.5).plates, [45, 5, 2.5]);
+  eq(L.platesFor(90).plates, [45, 45]);
+  eq(L.platesFor(70).plates, [45, 25]);
+  eq(L.platesFor(140).plates, [45, 45, 45, 5]);
+  eq(L.platesFor(0), { plates: [], rest: 0 });
+  eq(L.platesFor(2.5).plates, [2.5]);
+  eq(L.fmtPlates(L.platesFor(140).plates), '3 × 45 + 5');
+  eq(L.fmtPlates([45, 5, 2.5]), '45 + 5 + 2.5');
+});
+test('plate math: a weight the plates can\'t make reports what is short', () => {
+  const r = L.platesFor(51.25);
+  eq(r.plates, [45, 5]);
+  eq(r.rest, 1.25);
+  eq(L.platesFor(51.25, [45, 5, 2.5, 1.25]), { plates: [45, 5, 1.25], rest: 0 });
+  eq(L.platesFor(70, [45, 35]).plates, [35, 35]); // exact beats greedy (45 + nothing)
+  eq(L.platesFor(60, [45, 35]), { plates: [45], rest: 15 }); // nothing exact: closest under
+  eq(L.platesFor(30, [25, 10]).plates, [10, 10, 10]); // greedy would get stuck at 25
+});
+
 // ---------------------------------------------------------------- run + report
 export function report() {
   return { total: results.length, passed: results.filter((r) => r.ok).length, results };
