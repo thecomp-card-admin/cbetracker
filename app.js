@@ -1284,6 +1284,7 @@ const ACT = {
     saveDraftSoon(); paintRest();
   },
   'rest-skip'() { stopRest(); },
+  async 'rest-sound'() { db.settings.restSound = !restSound(); await saveKV('settings'); render(); },
   'add-set'(el) { const dl = db.draft.lifts[el.dataset.id]; const last = dl.work[dl.work.length - 1] || { w: 0, r: 10 }; dl.work.push({ w: last.w, r: last.r, done: false }); saveDraftNow(); rerenderCard(el.dataset.id); },
   'remove-set'(el) { const dl = db.draft.lifts[el.dataset.id]; if (dl.work.length > dl.prescribed) dl.work.pop(); saveDraftNow(); rerenderCard(el.dataset.id); },
   skip(el) { const dl = db.draft.lifts[el.dataset.id]; dl.skipped = !dl.skipped; saveDraftNow(); rerenderCard(el.dataset.id); },
@@ -1395,7 +1396,6 @@ const ACT = {
     await saveKV('settings'); recompute(); ui.set = { page: null }; render(); toast('Rules saved.');
   },
   async 'rules-reset'() { ['seasonWeeks', 'numberWindow', 'behindAfter', 'effortSlipPoints', 'effortGate'].forEach((k) => { db.settings[k] = L.DEFAULT_SETTINGS[k]; }); await saveKV('settings'); recompute(); render(); toast('Defaults restored.'); },
-  async 'rest-sound'() { db.settings.restSound = !restSound(); await saveKV('settings'); render(); },
   export() { exportBackup(); },
   import() { $('#import-file').click(); },
   async persist() { db.meta.persist = await store.requestPersist(); await saveKV('meta'); render(); toast(db.meta.persist === 'persistent' ? 'Storage is now persistent.' : 'The browser kept best-effort storage. Install to the home screen and back up regularly.'); },
