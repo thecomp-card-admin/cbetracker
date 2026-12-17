@@ -422,8 +422,9 @@ function liftCard(id) {
     <div class="lift-stats">
       <div class="kv"><span class="k">Number</span><span class="v">${f1(P.number)}</span></div>
       <div class="kv"><span class="k">Career high</span><span class="v">${esc(chText)}</span>${chSub ? `<span class="k">${esc(chSub)}</span>` : ''}</div>
-      <div class="kv wide"><span class="k">Today's target</span><span class="v target">${esc(fs(dl.target))}${kindTag}</span>${platesHTML(lf, dl.target)}</div>
+      <div class="kv wide"><span class="k">Today's target</span><span class="v target">${esc(fs(dl.target))}${kindTag}</span></div>
     </div>
+    ${platesHTML(lf, dl.target)}
     ${suggestHTML(id)}
     <div class="sets">${rows.join('')}</div>
     <div class="lift-foot">
@@ -444,7 +445,7 @@ function platesHTML(lf, sets) {
     const txt = r.plates.length ? L.fmtPlates(r.plates) : '';
     return `${ws.length > 1 ? `${fw(w)}: ` : ''}${txt || '–'}${r.rest ? ` <span class="warn-ink">(+${fw(r.rest)} short)</span>` : ''}`;
   });
-  return `<span class="plates">Each side: ${parts.join(' · ')}</span>`;
+  return `<div class="plates">Each side: ${parts.join(' · ')}</div>`;
 }
 function liveHTML(id) {
   const lf = lift(id), dl = db.draft.lifts[id], P = A.perLift[id];

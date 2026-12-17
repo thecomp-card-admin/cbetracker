@@ -236,7 +236,7 @@ body::before, .sheet::before {
 .toast.gold { border-color: var(--gold); }
 
 /* ---------------------------------------------------------------- plate math */
-.plates { display: block; font-size: 13px; color: var(--text-2); margin-top: 2px; font-variant-numeric: tabular-nums; }
+.plates { font-size: 14px; color: var(--text-2); margin: -4px 0 8px; font-variant-numeric: tabular-nums; }
 .warn-ink { color: var(--warn); }
 
 /* ---------------------------------------------------------------- report / stats */
