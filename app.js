@@ -2148,4 +2148,35 @@ document.addEventListener('pointerdown', (e) => {
   document.querySelectorAll('.chart-wrap .cross').forEach((c) => c.setAttribute('visibility', 'hidden'));
 });
 
+// ================================================================ SWIPE BETWEEN TABS (v2.0.1)
+// Same rules as Comp Kit swipe.js: a horizontal swipe = next / previous tab in tab-bar order. Never on inputs,
+// the sheet, charts, the tab bar, sideways scrollers (day chips, tables) or the outer 24 px (iOS Back).
+// 60 px, mostly horizontal (|dx| >= 2|dy|), within 800 ms, one finger. Your session draft stays saved.
+let tabSw = null;
+function tabSwipeIgnored(el) {
+  if (el.closest('input, select, textarea, [contenteditable="true"], #sheet, .chart-wrap, #nav, [data-noswipe]')) return true;
+  for (let n = el; n && n !== document.body; n = n.parentElement) {
+    if (n.scrollWidth > n.clientWidth + 1) { const ox = getComputedStyle(n).overflowX; if (ox === 'auto' || ox === 'scroll') return true; }
+  }
+  return false;
+}
+document.addEventListener('touchstart', (e) => {
+  tabSw = null;
+  if (ui.sheet || !e.touches || e.touches.length !== 1) return;
+  const t = e.touches[0], el = e.target.nodeType === 1 ? e.target : e.target.parentElement;
+  if (!el || t.clientX < 24 || t.clientX > innerWidth - 24 || tabSwipeIgnored(el)) return;
+  tabSw = { x: t.clientX, y: t.clientY, at: Date.now() };
+}, { passive: true });
+document.addEventListener('touchend', (e) => {
+  const s0 = tabSw; tabSw = null;
+  const t = s0 && e.changedTouches && e.changedTouches[0];
+  if (!t || ui.sheet) return;
+  const dx = t.clientX - s0.x, dy = t.clientY - s0.y;
+  if (Date.now() - s0.at > 800 || Math.abs(dx) < 60 || Math.abs(dx) < 2 * Math.abs(dy)) return;
+  const tabs = [...document.querySelectorAll('#nav .tab')], i = tabs.findIndex((b) => b.classList.contains('on'));
+  if (i < 0 || $('#nav').hidden) return;
+  const next = tabs[i + (dx < 0 ? 1 : -1)];
+  if (next) next.click();
+}, { passive: true });
+
 boot();
