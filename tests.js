@@ -786,7 +786,10 @@ test('desk: session event shape and counts', () => {
   const { db, A } = mkHubDb();
   const last = db.sessions[db.sessions.length - 1];
   const e = D.buildEvent(last, A);
-  eq(Object.keys(e), ['v', 'kind', 'sessionId', 'date', 'day', 'hits', 'targets', 'newCbes']);
+  eq(Object.keys(e), ['v', 'kind', 'sessionId', 'date', 'day', 'hits', 'targets', 'newCbes', 'rating']);
+  eq(e.rating, Math.round(A.sessionStats.find((x) => x.id === last.id).rating));
+  const sm = D.hubSummary(db, A);
+  eq(Object.keys(sm.last), ['date', 'day', 'rating', 'hits', 'targets']);
   const st = A.sessionStats.find((x) => x.id === last.id);
   eq([e.kind, e.sessionId, e.date, e.day, e.hits, e.targets], ['cbe_event', last.id, last.date, 'Chest', st.hits, st.targets]);
   eq(e.newCbes, new Set(st.ch.filter((c) => c.type === 'heaviest').map((c) => c.liftId)).size);
@@ -914,6 +917,88 @@ test('templates: every starter split builds a valid routine with unique slug ids
   eq(JSON.stringify(R.defaultRoutine()), JSON.stringify(R.routineFromTemplate('split4')), 'default routine unchanged');
   eq(R.liftIdFor('Bench Press!', { 'bench-press': {} }), 'bench-press-2');
   eq(R.liftIdFor('  ', {}), 'lift');
+});
+
+// ---------------------------------------------------------------- weight stacks + load-first move-ups (2026-12-18)
+
+test('stack: "11+5.5" expands to the real cable pins; lists and runs mix; junk is ignored', () => {
+  eq(L.parseStack('11+5.5').slice(0, 5), [11, 16.5, 22, 27.5, 33]);
+  eq(L.parseStack('2.5, 5, 7.5, 10+5').slice(0, 6), [2.5, 5, 7.5, 10, 15, 20]);
+  eq(L.parseStack(''), null);
+  eq(L.parseStack('abc'), null);
+  eq(L.parseStack('11'), null); // one weight is not a stack
+});
+
+test('stack: cable at the top of the range moves to the next pin (16.5), never 16 or 12', () => {
+  const fly = mkLift('fly', 'cable', 2, 11, [15, 15], { stack: '11+5.5' });
+  eq(L.computeTarget(fly.seed.sets, fly).sets, [{ w: 16.5, r: 6 }, { w: 11, r: 15 }]);
+  eq(L.computeTarget(fly.seed.sets, fly).kind, 'moveup');
+});
+
+test('stack: an off-stack best (12) is prescribed at a real weight (11)', () => {
+  const fly = mkLift('fly', 'cable', 2, 12, [10, 10], { stack: '11+5.5' });
+  const t = L.computeTarget(fly.seed.sets, fly).sets;
+  ok(t.every((x) => [11, 16.5].includes(x.w)), JSON.stringify(t));
+});
+
+test('stack: gym default from Settings applies to cable lifts; a lift\'s own stack wins', () => {
+  const S2 = { ...S, stacks: { cable: '11+5.5' } };
+  const a = mkLift('a', 'cable', 1, 11, [15]);
+  eq(L.computeTarget(a.seed.sets, a, S2).sets, [{ w: 16.5, r: 6 }]);
+  const b = mkLift('b', 'cable', 1, 10, [15], { stack: '10+2.5' });
+  eq(L.computeTarget(b.seed.sets, b, S2).sets, [{ w: 12.5, r: 6 }]);
+  const c = mkLift('c', 'plate', 1, 50, [10]); // plate-loaded never uses a stack
+  eq(L.computeTarget(c.seed.sets, c, S2).sets, [{ w: 52.5, r: 10 }]);
+});
+
+test('stack: step back drops one real pin (cable) or ~10% on real weights (machine)', () => {
+  const fly = mkLift('fly', 'cable', 2, [16.5, 11], [8, 15], { stack: '11+5.5' });
+  eq(L.stepBack(fly.seed.sets, fly).sets, [{ w: 11, r: 15 }, { w: 11, r: 8 }]);
+  const m = mkLift('m', 'machine', 2, 100, [10, 10], { stack: '10+10' });
+  eq(L.stepBack(m.seed.sets, m).sets, sets(90, [10, 10]));
+  const low = mkLift('low', 'cable', 1, 11, [10], { stack: '11+5.5' });
+  eq(L.stepBack(low.seed.sets, low).kind, 'fewer-reps'); // nothing lighter on the stack
+});
+
+test('stack: weight buttons step through real pins; top of stack returns null', () => {
+  const fly = mkLift('fly', 'cable', 1, 11, [10], { stack: '11, 16.5, 22' });
+  eq(L.stepWeight(11, fly, S, 1), 16.5);
+  eq(L.stepWeight(12, fly, S, 1), 16.5);
+  eq(L.stepWeight(16.5, fly, S, -1), 11);
+  eq(L.stepWeight(22, fly, S, 1), null);
+  eq(L.stepWeight(11, fly, S, -1), null);
+  eq(L.stepWeight(50, mkLift('d', 'dumbbell', 1, 50, [10]), S, 1), 55); // no stack: increment
+});
+
+test('stack: at the top pin, reps keep climbing past the range (no impossible weight)', () => {
+  const fly = mkLift('fly', 'cable', 1, 22, [15], { stack: '11, 16.5, 22' });
+  eq(L.computeTarget(fly.seed.sets, fly).sets, [{ w: 22, r: 16 }]);
+});
+
+test('load-first: a small jump moves up once reps predict 7+ at the next weight (no rep chasing to 15)', () => {
+  const row = mkLift('row', 'cable', 1, 50, [11]); // 50 × 11 → Epley 68.3 → ~7.3 reps at 55
+  eq(L.computeTarget(row.seed.sets, row).sets, [{ w: 55, r: 6 }]);
+  const row10 = mkLift('row10', 'cable', 1, 50, [10]); // ~6.4 reps at 55: not yet
+  eq(L.computeTarget(row10.seed.sets, row10).sets, [{ w: 50, r: 11 }]);
+});
+
+test('load-first: a big jump (11 → 16.5) still needs the top of the range', () => {
+  const fly = mkLift('fly', 'cable', 1, 11, [14], { stack: '11+5.5' });
+  eq(L.computeTarget(fly.seed.sets, fly).sets, [{ w: 11, r: 15 }]);
+});
+
+test('load-first: needs every set at the bottom of the range; bodyweight lifts are left alone', () => {
+  const row = mkLift('row', 'cable', 2, [55, 50], [6, 11]);
+  eq(L.computeTarget(row.seed.sets, row).sets, [{ w: 55, r: 7 }, { w: 50, r: 11 }]);
+  const dip = mkLift('dip', 'bodyweight', 1, 50, [11]);
+  eq(L.computeTarget(dip.seed.sets, dip).sets, [{ w: 50, r: 12 }]);
+});
+
+test('load-first: machines and plate lifts with small jumps are unchanged (move at the top)', () => {
+  const m = mkLift('m', 'machine', 3, 200, [11, 11, 11]);
+  eq(L.computeTarget(m.seed.sets, m).kind, 'rep');
+  const m2 = mkLift('m2', 'machine', 3, 200, [12, 12, 12]);
+  eq(L.computeTarget(m2.seed.sets, m2).sets, sets(205, [10, 10, 10]));
 });
 
 // ---------------------------------------------------------------- run + report
