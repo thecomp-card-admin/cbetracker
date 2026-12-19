@@ -31,6 +31,8 @@ const eff = (e) => (ok(e) ? String(Math.round(e * 100)) : '–');
 const num = (v) => { if (v === null || v === undefined || v === '') return null; const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 const deep = (o) => JSON.parse(JSON.stringify(o));
 const fw = L.fmtW;
+/** "+5 lb", or "stack 11–16.5–22…" when the lift moves on real weights. */
+const incLabel = (lf) => { const st = L.stackFor(lf, A ? A.settings : db.settings); return st ? `stack ${st.slice(0, 3).map(fw).join('–')}…` : `+${fw(lf.increment)} lb`; };
 const fs = L.fmtSets;
 /** Sets for display: bodyweight lifts read "BW × 10/9" and "BW+10 × 6" instead of a bare added weight. */
 const fsl = (lf, sets) => (lf && lf.bodyweight ? fs(sets).split(' · ').map((g) => g.replace(/^(-?[\d.]+) ×/, (m, w) => (Number(w) === 0 ? 'BW ×' : `BW+${w} ×`))).join(' · ') : fs(sets));
@@ -585,7 +587,7 @@ function liftCard(id) {
     : dl.kind === 'stepback' ? ' <span class="badge warn">↓ stepped back</span>'
     : dl.kind === 'moveup' || dl.kind === 'catchup' ? ' <span class="badge accent">↑ weight</span>' : '';
   const meta = [L.EQUIPMENT_LABEL[lf.equipment], lf.repMin === lf.repMax ? `${lf.repMin} reps` : `${lf.repMin}–${lf.repMax} reps`,
-    `+${fw(lf.increment)} lb`, lf.perSide ? 'per side' : '', lf.bodyweight ? 'bodyweight + added' : '',
+    incLabel(lf), lf.perSide ? 'per side' : '', lf.bodyweight ? 'bodyweight + added' : '',
     !lf.bodyweight && lf.base ? `base ${fw(lf.base)} lb` : ''].filter(Boolean).join(' · ');
   const flags = L.chSession(P.ch, dl.work.map((s) => ({ ...s, w: num(s.w), r: num(s.r) }))).flags;
   const rows = [];
@@ -614,6 +616,7 @@ function liftCard(id) {
 }
 const myPlates = () => (db.settings && Array.isArray(db.settings.plates) && db.settings.plates.length ? db.settings.plates : L.DEFAULT_PLATES);
 /** Plate-loaded lifts: what to load on each side for each target weight. */
+const gymStack = (eq) => (db.settings && db.settings.stacks && db.settings.stacks[eq]) || '';
 const barW = () => (db.settings && Number(db.settings.barWeight) > 0 ? Number(db.settings.barWeight) : 45);
 function platesHTML(lf, sets) {
   if ((lf.equipment !== 'plate' && lf.equipment !== 'barbell') || !sets || !sets.length) return '';
@@ -1291,7 +1294,7 @@ function liftDetailHTML(id) {
   const W = maxW(P.baseline);
   return `<div class="title-row"><button class="link" data-act="close-lift">‹ History</button></div>
     <h1>${starName(id)}</h1>
-    <div class="lift-meta">${esc(L.EQUIPMENT_LABEL[lf.equipment])} · ${lf.repMin === lf.repMax ? lf.repMin : `${lf.repMin}–${lf.repMax}`} reps · +${fw(lf.increment)} lb${lf.archived ? ' · archived' : ''}</div>
+    <div class="lift-meta">${esc(L.EQUIPMENT_LABEL[lf.equipment])} · ${lf.repMin === lf.repMax ? lf.repMin : `${lf.repMin}–${lf.repMax}`} reps · ${esc(incLabel(lf))}${lf.archived ? ' · archived' : ''}</div>
     <div class="tiles">
       <div class="stat"><div class="k">Number</div><div class="v">${f1(P.number)}</div><div class="sub">seed ${f1(P.seedScore)}</div></div>
       <div class="stat"><div class="k">Heaviest</div><div class="v">${Number.isFinite(P.ch.heaviest) ? fw(P.ch.heaviest) : '–'}</div><div class="sub">${P.ch.repsAt[wKey(W)] || 0} reps @ ${fw(W)}</div></div>
@@ -1420,6 +1423,9 @@ function settingsView() {
     <div class="card"><div class="field"><label for="rest-sec">Rest timer</label><select id="rest-sec" class="input" data-setting="restSec">${REST_CHOICES.map((v) => `<option value="${v}" ${restSec() === v ? 'selected' : ''}>${v ? `${clock(v * 1000)} after each set` : 'Off'}</option>`).join('')}</select></div>
       <div class="toggle-row"><span>Sound when rest is up <span class="muted small">(phone must be unmuted)</span></span><button class="switch ${restSound() ? 'on' : ''}" data-act="rest-sound" aria-pressed="${restSound()}" aria-label="Rest timer sound"></button></div>
       <p class="hint small">Starts when you tick a ramp or working set. It keeps time while the phone sleeps and alerts as soon as you look again.</p></div>
+    <div class="card"><p class="hint" style="margin-top:0">Weight stacks: the weights your gym's equipment can actually be set to. Targets and the +/− buttons only use these, so you never get a weight you can't pick. A lift's own stack (in its editor) wins.</p>
+      ${['cable', 'dumbbell', 'machine'].map((eq) => `<div class="field"><label for="stk-${eq}">${eq === 'cable' ? 'Cable stack' : eq === 'dumbbell' ? 'Dumbbells' : 'Machines'}</label><input id="stk-${eq}" class="input" data-setting="stack" data-eq="${eq}" value="${esc(gymStack(eq))}" placeholder="${eq === 'cable' ? 'e.g. 11+5.5' : eq === 'dumbbell' ? 'e.g. 5, 7.5, 10, 12.5, 15+5' : 'blank = each lift\'s increment'}" autocomplete="off"></div>`).join('')}
+      <p class="hint small">"11+5.5" = 11, 16.5, 22, 27.5… Mix lists and runs: "2.5, 5, 7.5, 10+5".</p></div>
     <h3>Rules</h3>
     <button class="row-btn" data-act="set-page" data-p="rules"><span>CBE defaults<span class="sub">Season ${S.seasonWeeks} wk · number window ${S.numberWindow} · Behind after ${S.behindAfter} · slip ${S.effortSlipPoints} pts · gate ${eff(S.effortGate)}</span></span><span class="chev">›</span></button>
     <h3>Plates</h3>
@@ -1461,7 +1467,7 @@ function dayPage(dayId) {
 function allLiftsPage() {
   const act = activeLiftIds();
   const arch = Object.values(db.routine.lifts).filter((l) => l.archived).map((l) => l.id);
-  const row = (id) => `<button class="row-btn" data-act="edit-lift" data-id="${id}"><span>${esc(liftName(id))}<span class="sub">${esc(L.EQUIPMENT_LABEL[lift(id).equipment])} · ${lift(id).sets} sets · ${lift(id).repMin}–${lift(id).repMax} · +${fw(lift(id).increment)} lb</span></span><span class="chev">›</span></button>`;
+  const row = (id) => `<button class="row-btn" data-act="edit-lift" data-id="${id}"><span>${esc(liftName(id))}<span class="sub">${esc(L.EQUIPMENT_LABEL[lift(id).equipment])} · ${lift(id).sets} sets · ${lift(id).repMin}–${lift(id).repMax} · ${esc(incLabel(lift(id)))}</span></span><span class="chev">›</span></button>`;
   return `${backBtn()}<h1>All lifts</h1>${act.map(row).join('')}${arch.length ? `<h3>Archived</h3>${arch.map(row).join('')}` : ''}<p class="hint small">To add a lift, open a day in Days &amp; rotation.</p>`;
 }
 function openLiftForm(id, dayId = null) {
@@ -1469,13 +1475,13 @@ function openLiftForm(id, dayId = null) {
     const lf = lift(id), P = A.perLift[id];
     ui.form = {
       isNew: false, id, dayId, name: lf.name, equipment: lf.equipment, perSide: lf.perSide, sets: lf.sets,
-      repMin: lf.repMin, repMax: lf.repMax, increment: lf.increment, base: lf.base || 0,
+      repMin: lf.repMin, repMax: lf.repMax, increment: lf.increment, base: lf.base || 0, stack: lf.stack || '',
       ramp: lf.ramp.map((s) => ({ w: s.w ?? '', r: s.r ?? 10 })), drop: lf.drop.length > 0, dropW: lf.drop[0] ? lf.drop[0].w ?? '' : '',
       work: (P ? P.baseline : lf.seed.sets).map((s) => ({ w: s.w, r: s.r })), archived: lf.archived,
     };
   } else {
     const d = L.equipmentDefaults('machine');
-    ui.form = { isNew: true, id: null, dayId, name: '', equipment: 'machine', perSide: false, sets: 3, repMin: d.repMin, repMax: d.repMax, increment: d.increment, base: 0, ramp: [], drop: false, dropW: '', work: [{ w: '', r: 10 }, { w: '', r: 10 }, { w: '', r: 10 }], archived: false };
+    ui.form = { isNew: true, id: null, dayId, name: '', equipment: 'machine', perSide: false, sets: 3, repMin: d.repMin, repMax: d.repMax, increment: d.increment, base: 0, stack: '', ramp: [], drop: false, dropW: '', work: [{ w: '', r: 10 }, { w: '', r: 10 }, { w: '', r: 10 }], archived: false };
   }
   ui.tab = 'settings';
   ui.set = { page: 'lift', dayId, back: ui.set.page };
@@ -1498,6 +1504,7 @@ function liftForm() {
       <div class="field"><label for="ef-inc">Increment (lb)</label><input id="ef-inc" class="input" inputmode="decimal" data-ef="increment" value="${esc(f.increment)}"></div>
     </div>
     <p class="hint small">${L.family(f.equipment) === 'together' ? 'Plate-loaded and machines: all working sets move up together.' : 'Cables, dumbbells, bodyweight: one set moves up a weight at a time and restarts at 6+ reps.'}</p>
+    ${['cable', 'machine', 'dumbbell'].includes(f.equipment) ? `<div class="field"><label for="ef-stack">Weight stack <span class="muted small">(optional)</span></label><input id="ef-stack" class="input" data-ef="stack" value="${esc(f.stack || '')}" placeholder="${esc(gymStack(f.equipment) || 'e.g. 11+5.5 or 5, 7.5, 10, 12.5')}" autocomplete="off"><span class="hint small">The weights this ${f.equipment === 'dumbbell' ? 'rack has' : 'machine can be set to'}. "11+5.5" = 11, 16.5, 22, 27.5… Targets only ever use these. ${gymStack(f.equipment) ? 'Blank = your gym default in Settings.' : 'Blank = the increment.'}</span></div>` : ''}
     <div class="grid2">
       <div class="field"><label for="ef-rmin">Rep range: low</label><input id="ef-rmin" class="input" inputmode="numeric" data-ef="repMin" value="${esc(f.repMin)}"></div>
       <div class="field"><label for="ef-rmax">Rep range: top</label><input id="ef-rmax" class="input" inputmode="numeric" data-ef="repMax" value="${esc(f.repMax)}"></div>
@@ -1527,6 +1534,8 @@ async function saveLiftForm() {
   const inc = num(f.increment), rmin = num(f.repMin), rmax = num(f.repMax), base = f.equipment === 'bodyweight' ? 0 : num(f.base) || 0;
   if (!name) return err('Give the lift a name.');
   if (!(inc > 0)) return err('Increment must be more than 0.');
+  const stack = ['cable', 'machine', 'dumbbell'].includes(f.equipment) ? String(f.stack || '').trim() : '';
+  if (stack && !L.parseStack(stack)) return err('Weight stack: list weights (5, 7.5, 10) or start+step (11+5.5).');
   if (!(rmin >= 1 && rmax >= rmin && Number.isInteger(rmin) && Number.isInteger(rmax))) return err('Rep range: whole numbers, top at or above low.');
   const work = f.work.map((s) => ({ w: num(s.w), r: num(s.r) }));
   if (work.some((s) => s.w === null || s.w < 0 || !(s.r >= 1))) return err('Every working set needs a weight (0 or more) and reps.');
@@ -1538,7 +1547,7 @@ async function saveLiftForm() {
   const today = todayStr();
   if (f.isNew) {
     const id = `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || 'lift'}-${Math.random().toString(36).slice(2, 6)}`;
-    const lf = makeLift(id, name, f.equipment, work.length, work[0].r, { repMin: rmin, repMax: rmax, increment: inc, perSide: f.perSide, base });
+    const lf = makeLift(id, name, f.equipment, work.length, work[0].r, { repMin: rmin, repMax: rmax, increment: inc, perSide: f.perSide, base, stack });
     lf.ramp = ramp; lf.drop = drop;
     lf.seed = { sets: L.heavyFirst(work), bw: bwNow(), date: today };
     db.routine.lifts[id] = lf;
@@ -1553,7 +1562,7 @@ async function saveLiftForm() {
   }
   const lf = lift(f.id), P = A.perLift[f.id];
   const before = JSON.stringify(L.heavyFirst(P ? P.baseline : lf.seed.sets));
-  Object.assign(lf, { name, equipment: f.equipment, perSide: !!f.perSide, repMin: rmin, repMax: rmax, increment: inc, base, bodyweight, ramp, drop, sets: work.length });
+  Object.assign(lf, { name, equipment: f.equipment, perSide: !!f.perSide, repMin: rmin, repMax: rmax, increment: inc, base, stack, bodyweight, ramp, drop, sets: work.length });
   if (JSON.stringify(L.heavyFirst(work)) !== before) {
     db.events.push({ id: uid(), type: 'rebase', liftId: lf.id, ts: Date.now(), date: today, sets: L.heavyFirst(work) });
     await saveKV('events');
@@ -1619,6 +1628,7 @@ async function showHubStatus() {
 function aboutPage() {
   return `${backBtn()}<h1>How CBE works</h1>
     <div class="card"><p><b>Every session:</b> each lift's target is one small step past your best at your current weight. Hit it and your best moves up. Miss and your best holds, so the target repeats. After 3 misses in a row you get a step-back suggestion.</p>
+    <p><b>Weight before reps:</b> once your reps show you can already handle the next real weight (with a rep to spare), the target moves the weight instead of asking for more reps. The top of the rep range is the latest it waits. Targets only use weights your equipment has (Settings → Weight stacks).</p>
     <p><b>Lift score</b> = average Epley estimate (load × (1 + reps/30)) across your working sets. A skipped set counts as 0.</p>
     <p><b>Your number</b> = the mean of your last ${A.settings.numberWindow} lift scores. <b>Session rating</b> = 1000 × average(lift score ÷ number). 1000 is a normal day.</p>
     <p><b>Behind</b> = below your number ${A.settings.behindAfter} sessions in a row. <b>Effort</b> = your three yes/no checks; it's the early signal.</p>
@@ -1765,7 +1775,7 @@ const ACT = {
     const c = rowCtx(el);
     syncRow(c.row, c.s);
     const d = +el.dataset.d;
-    if (el.dataset.f === 'w') { const inc = Number(lift(c.id).increment) || 5; c.s.w = Math.max(0, L.rw((num(c.s.w) ?? 0) + d * inc)); }
+    if (el.dataset.f === 'w') { const nw = L.stepWeight(num(c.s.w) ?? 0, lift(c.id), A.settings, d); if (nw !== null) c.s.w = Math.max(0, nw); }
     else c.s.r = Math.max(0, (num(c.s.r) ?? 0) + d);
     saveDraftNow(); rerenderCard(c.id); patchHero();
   },
@@ -2032,6 +2042,13 @@ async function onChange(e) {
     db.settings.restSec = REST_CHOICES.includes(v) ? v : 90;
     await saveKV('settings'); if (!db.settings.restSec) stopRest();
     toast(db.settings.restSec ? `Rest timer: ${clock(db.settings.restSec * 1000)}` : 'Rest timer off'); return;
+  }
+  if (t.dataset.setting === 'stack') {
+    const eq = t.dataset.eq, v = t.value.trim();
+    if (v && !L.parseStack(v)) { toast('Stack: list weights (5, 7.5, 10) or start+step (11+5.5).'); return; }
+    db.settings.stacks = { ...(db.settings.stacks || {}), [eq]: v };
+    await saveKV('settings'); recompute(); render();
+    toast(v ? `${L.EQUIPMENT_LABEL[eq]} stack: ${L.parseStack(v).slice(0, 4).map(fw).join(', ')}…` : `${L.EQUIPMENT_LABEL[eq]} stack cleared`); return;
   }
   if (t.dataset.setting === 'barWeight') { const v = parseInt(t.value, 10); db.settings.barWeight = v > 0 ? v : 45; await saveKV('settings'); render(); toast(`Bar: ${db.settings.barWeight} lb`); return; }
   if (t.dataset.setting === 'bodyweight') {

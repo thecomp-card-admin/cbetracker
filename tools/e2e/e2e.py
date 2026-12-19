@@ -128,7 +128,7 @@ try:
         check("hub on: one cbe_event POST after save", len(ev) == 1, f"{len(ev)}")
         if ev:
             b = json.loads(ev[0]["body"])
-            check("event keys exactly v,kind,sessionId,date,day,hits,targets,newCbes", list(b.keys()) == ["v", "kind", "sessionId", "date", "day", "hits", "targets", "newCbes"], str(list(b.keys())))
+            check("event keys exactly v,kind,sessionId,date,day,hits,targets,newCbes,rating", list(b.keys()) == ["v", "kind", "sessionId", "date", "day", "hits", "targets", "newCbes", "rating"], str(list(b.keys())))
             json.dump(b, open(os.path.join(OUT, "sample_event.json"), "w"), indent=1, ensure_ascii=False)
         cbe4 = [e for e in L2 if e["m"] == "POST" and e["path"].endswith("/api/in/cbe")]
         if cbe4:

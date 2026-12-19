@@ -112,7 +112,7 @@ await test('session event: allowlisted body, deduped in the outbox', async () =>
   await D.sendSessionEvent(db, A, s); // resend is safe
   eq(f.calls.length, 2);
   const body = JSON.parse(f.calls[0].opts.body);
-  eq(Object.keys(body), ['v', 'kind', 'sessionId', 'date', 'day', 'hits', 'targets', 'newCbes']);
+  eq(Object.keys(body), ['v', 'kind', 'sessionId', 'date', 'day', 'hits', 'targets', 'newCbes', 'rating']);
   eq([body.hits, body.targets], [1, 1]);
   for (const bad of ['190', 'secret note', 'sleep', 'effort', 'nearFailure']) ok(!f.calls[0].opts.body.includes(bad), `leaks ${bad}`);
 });

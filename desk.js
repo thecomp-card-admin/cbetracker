@@ -141,7 +141,12 @@ export function hubSummary(db, A, nowMs = deps.now()) {
     next: { day: cap(day ? day.name : ''), lifts: out },
     split: days.slice(0, MAX_LIFTS).map((d) => cap(d.name)),
   };
-  if (last && /^\d{4}-\d{2}-\d{2}$/.test(last.date)) summary.last = { date: last.date, day: cap(last.dayName || '') };
+  if (last && /^\d{4}-\d{2}-\d{2}$/.test(last.date)) {
+    // last also carries the result (rating, targets hit) so the hub can show a "done today" screen.
+    const st2 = A && A.sessionStats ? A.sessionStats.find((x) => x.id === last.id) : null;
+    summary.last = { date: last.date, day: cap(last.dayName || ''), ...ratingOf(st2) };
+    if (st2) { summary.last.hits = st2.hits; summary.last.targets = st2.targets; }
+  }
   return summary;
 }
 
@@ -163,7 +168,14 @@ export function buildEvent(session, A) {
     hits: st2 ? st2.hits : 0,
     targets: st2 ? st2.targets : 0,
     newCbes,
+    ...ratingOf(st2),
   };
+}
+
+/** Session rating (1000 = a normal day) as a whole number, only when there is one. Optional field: older hubs drop it. */
+function ratingOf(st2) {
+  const r = st2 && Number.isFinite(st2.rating) ? Math.round(st2.rating) : null;
+  return r !== null && r >= 0 && r <= 9999 ? { rating: r } : {};
 }
 
 const bytes = (s) => (typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(s).length : unescape(encodeURIComponent(s)).length);

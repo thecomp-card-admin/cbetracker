@@ -112,6 +112,79 @@ export function bestE1rm(workSets, offset = 0) {
   return d.length ? Math.max(...d.map((s) => epley(Number(s.w) + offset, Number(s.r)))) : null;
 }
 
+// ---------------------------------------------------------------- weight stacks
+
+/**
+ * Weights a lift can actually be set to (cable stacks, dumbbell racks, selectorized machines).
+ * Spec: comma-separated weights and/or "start+step" runs, e.g. "11+5.5" → 11, 16.5, 22, 27.5 …
+ * or "2.5, 5, 7.5, 10+5". A run gives 60 steps. Returns sorted unique weights, or null (no stack: use the increment).
+ */
+export function parseStack(spec) {
+  if (spec === null || spec === undefined) return null;
+  const out = [];
+  for (const raw of String(spec).split(/[,;\n]+/)) {
+    const tok = raw.replace(/\s+/g, '');
+    if (!tok) continue;
+    const run = tok.match(/^(\d*\.?\d+)\+(\d*\.?\d+)$/);
+    if (run) {
+      const a = Number(run[1]), d = Number(run[2]);
+      if (!(d > 0)) return null;
+      for (let i = 0; i < 60; i++) out.push(rw(a + i * d));
+      continue;
+    }
+    if (!/^\d*\.?\d+$/.test(tok)) return null;
+    out.push(rw(Number(tok)));
+  }
+  const u = [...new Set(out)].filter((x) => x >= 0).sort((a, b) => a - b);
+  return u.length >= 2 ? u : null;
+}
+
+/** The stack for a lift: its own, else the gym default for its equipment (Settings). Plate/barbell/bodyweight: none. */
+export function stackFor(lift, settings) {
+  if (!lift || lift.equipment === 'plate' || lift.equipment === 'barbell' || lift.equipment === 'bodyweight') return null;
+  const own = parseStack(lift.stack);
+  if (own) return own;
+  const g = settings && settings.stacks ? settings.stacks[lift.equipment] : null;
+  return parseStack(g);
+}
+
+/** Nearest real weight at or below w (or the lightest one if w is below the stack). */
+export function snapWeight(w, stack) {
+  if (!stack) return w;
+  let best = stack[0];
+  for (const x of stack) if (x <= w + EPS) best = x;
+  return best;
+}
+
+/**
+ * One weight step up (dir = 1) or down (dir = -1).
+ * With a stack: the next real weight. Without: ± increment. Returns null if there is no such weight.
+ */
+export function stepWeight(w, lift, settings, dir = 1) {
+  const stack = stackFor(lift, settings);
+  w = Number(w) || 0;
+  if (!stack) {
+    const n = rw(w + dir * (Number(lift.increment) || 5));
+    return n < -EPS ? null : n;
+  }
+  if (dir > 0) { const n = stack.find((x) => x > w + EPS); return n === undefined ? null : n; }
+  const below = stack.filter((x) => x < w - EPS);
+  return below.length ? below[below.length - 1] : null;
+}
+
+/**
+ * Load-first move-up check (research 2026-12-18): once your sets predict at least `reps + 1` reps at the
+ * next real weight (Epley), move the weight instead of chasing more reps. Needs every set at the bottom of the
+ * rep range. Skipped for bodyweight lifts (the load depends on bodyweight, which targets don't know).
+ */
+export function readyToMove(sets, nextW, lift, reps) {
+  if (nextW === null || lift.bodyweight || lift.equipment === 'bodyweight' || !sets.length) return false;
+  const base = Number(lift.base) || 0;
+  if (sets.some((s) => s.r < lift.repMin)) return false;
+  const need = epley(nextW + base, reps + 1);
+  return sets.every((s) => epley(s.w + base, s.r) >= need - EPS);
+}
+
 // ---------------------------------------------------------------- progression
 
 function furthestBelow(sets, repMax) {
@@ -136,32 +209,40 @@ export function normalizeSets(sets, n) {
 export function computeTarget(baseline, lift, settings = DEFAULT_SETTINGS) {
   const n = lift.sets;
   const { repMin, repMax } = lift;
-  const inc = Number(lift.increment);
-  let sets = normalizeSets(baseline, n);
+  const stack = stackFor(lift, settings);
+  const up = (w) => stepWeight(w, lift, settings, 1);
+  // Never prescribe a weight the equipment can't be set to.
+  let sets = normalizeSets(baseline, n).map((s) => ({ w: stack ? snapWeight(s.w, stack) : s.w, r: s.r }));
   if (!sets.length) return { sets: [], kind: 'none' };
   let kind = 'rep';
   if (family(lift.equipment) === 'together') {
     // Plate-loaded and machines: all sets move together.
     const W = Math.max(...sets.map((s) => s.w));
+    const Wn = up(W);
     if (sets.some((s) => s.w < W - EPS)) {
       sets = sets.map((s) => (s.w < W - EPS ? { w: W, r: repMin } : s));
       kind = 'catchup';
-    } else if (sets.every((s) => s.r >= repMax)) {
-      sets = sets.map(() => ({ w: rw(W + inc), r: repMin }));
+    } else if (Wn !== null && (sets.every((s) => s.r >= repMax) || readyToMove(sets, Wn, lift, repMin))) {
+      sets = sets.map(() => ({ w: Wn, r: repMin }));
       kind = 'moveup';
     } else {
       const i = furthestBelow(sets, repMax);
       sets = sets.map((s, j) => (j === i ? { w: s.w, r: s.r + 1 } : s));
     }
-  } else if (sets.every((s) => s.r >= repMax)) {
-    // Cables, dumbbells, bodyweight: one set moves up a weight at a time.
+  } else {
+    // Cables, dumbbells, bodyweight: one set (the lightest) moves up a weight at a time.
     const minW = Math.min(...sets.map((s) => s.w));
     const i = sets.findIndex((s) => s.w <= minW + EPS);
-    sets = sets.map((s, j) => (j === i ? { w: rw(s.w + inc), r: settings.moveUpReps } : s));
-    kind = 'moveup';
-  } else {
-    const i = furthestBelow(sets, repMax);
-    sets = sets.map((s, j) => (j === i ? { w: s.w, r: s.r + 1 } : s));
+    const Wn = up(minW);
+    const move = Wn !== null && (sets.every((s) => s.r >= repMax)
+      || (sets.every((s) => s.r >= repMin) && readyToMove([sets[i]], Wn, lift, settings.moveUpReps)));
+    if (move) {
+      sets = sets.map((s, j) => (j === i ? { w: Wn, r: settings.moveUpReps } : s));
+      kind = 'moveup';
+    } else {
+      const k = furthestBelow(sets, repMax);
+      sets = sets.map((s, j) => (j === k ? { w: s.w, r: s.r + 1 } : s));
+    }
   }
   const floor = Math.min(settings.moveUpReps, repMin);
   sets = sets.map((s) => ({ w: s.w, r: Math.max(s.r, floor) }));
@@ -225,7 +306,8 @@ export function isMoveUp(previous, workSets) {
  *  - nothing lighter possible: ~10% fewer reps on every set.
  */
 export function stepBack(baseline, lift, settings = DEFAULT_SETTINGS) {
-  const sets = heavyFirst(baseline);
+  const stack = stackFor(lift, settings);
+  const sets = heavyFirst(baseline).map((s) => ({ w: stack ? snapWeight(s.w, stack) : s.w, r: s.r }));
   const inc = Number(lift.increment);
   const fewerReps = () => ({
     sets: sets.map((s) => ({ w: s.w, r: Math.max(1, Math.floor(s.r * (1 - settings.stepBackPct / 100))) })),
@@ -233,16 +315,25 @@ export function stepBack(baseline, lift, settings = DEFAULT_SETTINGS) {
   });
   if (family(lift.equipment) === 'together') {
     const W = Math.max(...sets.map((s) => s.w));
+    if (W <= 0) return fewerReps();
+    if (stack) {
+      // ~10% lighter on real weights, at least one step down.
+      const one = stepWeight(W, lift, settings, -1);
+      if (one === null) return fewerReps();
+      const goal = W * (1 - settings.stepBackPct / 100);
+      const nw = Math.min(one, snapWeight(goal, stack));
+      return { sets: heavyFirst(sets.map((s) => ({ w: Math.min(s.w, nw), r: s.r }))), kind: 'lighter' };
+    }
     const k = Math.max(1, Math.round((settings.stepBackPct / 100) * W / inc));
     const out = sets.map((s) => ({ w: rw(s.w - k * inc), r: s.r }));
-    if (W <= 0 || out.some((s) => s.w < -EPS)) return fewerReps();
+    if (out.some((s) => s.w < -EPS)) return fewerReps();
     return { sets: heavyFirst(out), kind: 'lighter' };
   }
   const maxW = Math.max(...sets.map((s) => s.w));
   let idx = -1;
   sets.forEach((s, i) => { if (Math.abs(s.w - maxW) < EPS) idx = i; }); // last of the heaviest group
-  const nw = rw(sets[idx].w - inc);
-  if (nw < -EPS) return fewerReps();
+  const nw = stepWeight(sets[idx].w, lift, settings, -1);
+  if (nw === null) return fewerReps();
   const out = sets.map((s, i) => (i === idx ? { w: nw, r: s.r } : s));
   return { sets: heavyFirst(out), kind: 'set-down' };
 }

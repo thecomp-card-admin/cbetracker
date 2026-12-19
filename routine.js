@@ -51,6 +51,7 @@ export function makeLift(id, name, equipment, sets, reps, opts = {}) {
     increment: opts.increment ?? d.increment,
     perSide: !!opts.perSide,
     base: opts.base ?? 0,
+    stack: opts.stack || '',
     showBase: !!opts.showBase,
     bodyweight: equipment === 'bodyweight',
     ramp: (opts.ramp || []).map((r) => ({ w: null, r })),
