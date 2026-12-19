@@ -36,6 +36,7 @@ export const DEFAULT_SETTINGS = {
   cbePct: 1,             // +1% = Career Best Effort
   reviewDays: 14,        // team review cadence
   backupDays: 14,        // backup reminder age
+  cleanGate: true,       // a session marked not clean (reps/ROM) can't raise a best (sessions saved from v2.2)
 };
 
 export function family(equipment) {
@@ -449,6 +450,9 @@ export function effortSlip(efforts, settings = DEFAULT_SETTINGS) {
  *   { kind: 'session', sessionId, date, ts, entry, bw, tags }
  *   { kind: 'event', type: 'stepback'|'dismiss'|'rebase', ts, sets? }
  */
+/** Sessions saved with the clean-reps gate on (v2.2+) whose "clean reps, full ROM" answer is No. Older sessions never gate. */
+export function isUnclean(s) { return !!(s && s.cleanGate && s.effort && s.effort.clean === false); }
+
 export function replayLift(lift, items, settings = DEFAULT_SETTINGS) {
   const seedSets = heavyFirst(lift.seed.sets);
   const seedScore = liftScore(seedSets, seedSets.length, offsetFor(lift, lift.seed.bw));
@@ -475,17 +479,20 @@ export function replayLift(lift, items, settings = DEFAULT_SETTINGS) {
     const baselineBefore = baseline;
     const moveUp = isMoveUp(prevWork, e.work);
     prevWork = (e.work || []).filter(isDone);
-    const { hit } = evaluateTarget(e.target || [], e.work, offset);
+    // Clean-reps gate: a session marked not clean still scores, but no best moves, no target counts as hit,
+    // no career best is recorded and no miss is counted. The target simply repeats.
+    const gated = !!it.unclean && settings.cleanGate !== false;
+    const hit = gated ? false : evaluateTarget(e.target || [], e.work, offset).hit;
     if (hit) streak = [];
-    else if (!e.held) streak.push({ sessionId: it.sessionId, date: it.date, tags: it.tags || [] });
-    baseline = updateBaseline(baseline, e.work, prescribed, offset).baseline;
-    const chr = chSession(ch, e.work, settings);
+    else if (!e.held && !gated) streak.push({ sessionId: it.sessionId, date: it.date, tags: it.tags || [] });
+    if (!gated) baseline = updateBaseline(baseline, e.work, prescribed, offset).baseline;
+    const chr = gated ? { next: ch, events: [], flags: {} } : chSession(ch, e.work, settings);
     ch = chr.next;
     scores.push(score);
     timeline.push({
       sessionId: it.sessionId, date: it.date, ts: it.ts, tags: it.tags || [],
       score, number, ratio: number > 0 ? score / number : null,
-      moveUp, hit, held: !!e.held, target: e.target || [], work: e.work,
+      moveUp, hit, held: !!e.held, unclean: gated, target: e.target || [], work: e.work,
       baselineBefore, baselineAfter: baseline, ch: chr.events, chFlags: chr.flags,
       missStreak: streak.length,
       heaviest: heaviestSet(e.work), e1rm: bestE1rm(e.work, offset),
@@ -605,7 +612,7 @@ export function analyze(state, today) {
     const items = [];
     for (const s of sessions) {
       const e = s.lifts.find((x) => x.liftId === lift.id);
-      if (e) items.push({ kind: 'session', sessionId: s.id, date: s.date, ts: s.finishedAt || 0, entry: e, bw: s.bw, tags: s.tags || [] });
+      if (e) items.push({ kind: 'session', sessionId: s.id, date: s.date, ts: s.finishedAt || 0, entry: e, bw: s.bw, tags: s.tags || [], unclean: isUnclean(s) });
     }
     for (const ev of events) if (ev.liftId === lift.id) items.push({ kind: 'event', ...ev });
     items.sort(byTime);
@@ -634,7 +641,7 @@ export function analyze(state, today) {
     const slip = effortSlip(efforts, S);
     return {
       id: s.id, date: s.date, dayId: s.dayId, dayName: s.dayName, tags: s.tags || [], note: s.note || '',
-      rating: sessionRating(pairs), effort, targets, hits, held, skipped, logged, ch, behind,
+      rating: sessionRating(pairs), effort, targets, hits, held, skipped, logged, ch, behind, unclean: isUnclean(s) && S.cleanGate !== false,
       slipping: slip.slipping, slip, lifts: lifts2,
     };
   });

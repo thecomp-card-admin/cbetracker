@@ -806,7 +806,7 @@ function finishHTML() {
     ${willSkip.length ? `<div class="banner"><span class="ico">ℹ</span><div class="grow">No sets logged for ${willSkip.map((id) => esc(liftName(id))).join(', ')}. They'll be saved as skipped: no score, no miss.</div></div>` : ''}
     ${partial.length ? `<div class="banner warn"><span class="ico">⚠</span><div class="grow">Missing sets on ${partial.map((id) => esc(liftName(id))).join(', ')} count as 0 in the lift score.</div></div>` : ''}
     <h3>Effort: the part the box score can't see</h3>
-    ${check('clean', 'Clean reps, full range of motion on every working set')}
+    ${check('clean', 'Clean reps, full range of motion on every working set', f.clean ? '' : 'No = today still scores, but no best moves up and no target counts.')}
     ${check('nearFailure', 'Last working set of each lift within 2 reps of failure')}
     ${check('attempted', 'Attempted every target, including the ones I missed', f.prefilled ? 'Pre-checked: you hit every target.' : '')}
     <h3>Context <span class="muted">optional · never changes a number</span></h3>
@@ -831,7 +831,7 @@ async function saveSession() {
   }
   const session = {
     id: d.id, date: d.date, startedAt: d.startedAt, finishedAt: Date.now(), dayId: d.dayId, dayName: day.name,
-    bw: bwNow(), tags: f.tags.slice(), note: f.note.trim(),
+    bw: bwNow(), tags: f.tags.slice(), note: f.note.trim(), cleanGate: true,
     effort: { clean: !!f.clean, nearFailure: !!f.nearFailure, attempted: !!f.attempted }, lifts,
   };
   try { await store.putSession(session); } catch (err) { toast(`Couldn't save the session: ${err.message || err}`, { sticky: true }); return; }
@@ -904,7 +904,7 @@ function reportHTML(sid, fresh = false) {
   const order = orderedLiftIds(st.lifts.map((x) => x.liftId));
   const rows = order.map((id) => {
     const x = st.lifts.find((y) => y.liftId === id);
-    const status = x.held ? '<span class="muted">⏸ held</span>' : x.hit ? '<span class="up">✓ hit</span>' : '<span class="down">✗ miss</span>';
+    const status = x.held ? '<span class="muted">⏸ held</span>' : st.unclean ? '<span class="muted">form · holds</span>' : x.hit ? '<span class="up">✓ hit</span>' : '<span class="down">✗ miss</span>';
     return `<tr><td class="name">${starName(id)}${x.moveUp ? ' <span class="muted">↑</span>' : ''}</td><td>${f1(x.score)}</td><td>${pct((x.ratio - 1) * 100)}</td><td>${status}</td></tr>`;
   }).join('');
   const skipped = s.lifts.filter((e) => e.status === 'skipped').map((e) => esc(liftName(e.liftId)));
@@ -921,7 +921,7 @@ function reportHTML(sid, fresh = false) {
       <div class="final-score"><div class="rating-v">${f0(rating)}</div><div class="rating-k">Session rating<span>1000 = your normal day</span></div></div>
       <div class="stamps"><span class="stamp ${st.targets && st.hits === st.targets ? 'hit' : ''}">${st.hits}/${st.targets} targets</span>${heavyN ? `<span class="stamp gold">🏆 ${plural(heavyN, 'career best')}</span>` : ''}<span class="stamp">Effort ${eff(st.effort)}</span></div>
     </div>
-    ${verdict ? `<p class="verdict">${verdict}</p>` : ''}
+    ${st.unclean ? '<p class="verdict">Form check: reps weren\'t clean, so every best holds and today\'s targets repeat.</p>' : verdict ? `<p class="verdict">${verdict}</p>` : ''}
     ${earnedHTML}
     ${st.held || st.skipped ? `<p class="hint small">Held ${st.held} · skipped ${st.skipped}: no targets, no misses.</p>` : ''}
     ${chList ? `<div class="card tight"><ul class="list">${chList}</ul></div>` : ''}
@@ -1629,6 +1629,7 @@ function aboutPage() {
   return `${backBtn()}<h1>How CBE works</h1>
     <div class="card"><p><b>Every session:</b> each lift's target is one small step past your best at your current weight. Hit it and your best moves up. Miss and your best holds, so the target repeats. After 3 misses in a row you get a step-back suggestion.</p>
     <p><b>Weight before reps:</b> once your reps show you can already handle the next real weight (with a rep to spare), the target moves the weight instead of asking for more reps. The top of the rep range is the latest it waits. Targets only use weights your equipment has (Settings → Weight stacks).</p>
+    <p><b>Form gate:</b> answer No to "clean reps, full range of motion" and the session still scores, but no best moves up, no target counts and no career best is recorded. Reps only count toward progress when they're good reps.</p>
     <p><b>Lift score</b> = average Epley estimate (load × (1 + reps/30)) across your working sets. A skipped set counts as 0.</p>
     <p><b>Your number</b> = the mean of your last ${A.settings.numberWindow} lift scores. <b>Session rating</b> = 1000 × average(lift score ÷ number). 1000 is a normal day.</p>
     <p><b>Behind</b> = below your number ${A.settings.behindAfter} sessions in a row. <b>Effort</b> = your three yes/no checks; it's the early signal.</p>
