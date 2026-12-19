@@ -1001,6 +1001,35 @@ test('load-first: machines and plate lifts with small jumps are unchanged (move 
   eq(L.computeTarget(m2.seed.sets, m2).sets, sets(205, [10, 10, 10]));
 });
 
+// ---------------------------------------------------------------- clean-reps gate (VP 2026-12-19)
+
+test('clean gate: a v2.2 session marked not clean scores but moves no best, counts no hit, records no career best, no miss', () => {
+  const row = mkLift('row', 'cable', 1, 50, [10]);
+  const mk = (id, date, r, clean, gate = true) => ({ kind: 'session', sessionId: id, date, ts: 0,
+    entry: { liftId: 'row', status: 'done', target: [{ w: 50, r: 11 }], prescribed: 1, work: [{ w: 50, r, done: true }] },
+    bw: null, tags: [], unclean: L.isUnclean({ cleanGate: gate, effort: { clean } }) });
+  const R = L.replayLift(row, [mk('a', '2026-12-19', 12, false)]);
+  eq(R.baseline, [{ w: 50, r: 10 }]);
+  eq(R.timeline[0].hit, false);
+  eq(R.timeline[0].ch, []);
+  eq(R.missStreak, 0);
+  ok(R.timeline[0].score > 0);
+  eq(R.target.sets, [{ w: 50, r: 11 }]); // target repeats
+  const C = L.replayLift(row, [mk('b', '2026-12-19', 12, true)]);
+  eq(C.baseline, [{ w: 50, r: 12 }]);
+  eq(C.timeline[0].hit, true);
+});
+
+test('clean gate: sessions saved before v2.2 (no cleanGate flag) never gate; the setting can turn it off', () => {
+  eq(L.isUnclean({ effort: { clean: false } }), false);
+  eq(L.isUnclean({ cleanGate: true, effort: { clean: true } }), false);
+  eq(L.isUnclean({ cleanGate: true, effort: { clean: false } }), true);
+  const row = mkLift('row', 'cable', 1, 50, [10]);
+  const it = { kind: 'session', sessionId: 'x', date: '2026-12-19', ts: 0, unclean: true, bw: null, tags: [],
+    entry: { liftId: 'row', status: 'done', target: [{ w: 50, r: 11 }], prescribed: 1, work: [{ w: 50, r: 11, done: true }] } };
+  eq(L.replayLift(row, [it], { ...S, cleanGate: false }).baseline, [{ w: 50, r: 11 }]);
+});
+
 // ---------------------------------------------------------------- run + report
 export function report() {
   return { total: results.length, passed: results.filter((r) => r.ok).length, results };
