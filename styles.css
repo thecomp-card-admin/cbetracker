@@ -622,3 +622,14 @@ body.resting .toast { bottom: calc(var(--tabbar-h) + var(--safe-b) + 156px); } .
 .hero-title { font-size: 76px; line-height: .86; letter-spacing: -.01em; }
 @media (min-width: 420px) { .card.lift:not(.folded) { padding: 20px 0 6px; } }
 @media (prefers-reduced-motion: reduce) { .clank-band.in, .clank-band.in * { animation: none !important; } }
+
+/* ---- account (v2.4.0): the shared sign-in card and sheet, in CBE's own clothes ---- */
+.acct p, .acct-box p { margin: 0 0 10px; } .acct p:last-child { margin-bottom: 0; }
+.acct .row, .acct-box .row { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; }
+.acct .wrap, .acct-box .wrap { min-height: 0; max-width: none; padding: 0; margin: 0 0 10px; } /* the kit's .wrap is not this app's page */
+.acct label, .acct-box label { flex: 1 1 180px; display: block; color: var(--muted); }
+.acct input, .acct-box input { display: block; width: 100% !important; min-width: 0 !important; margin-top: 6px; min-height: 46px; padding: 8px 12px; font: inherit; font-size: 16px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; }
+.acct a, .acct-box a { color: inherit; }
+.acct-sheet { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, .6); overflow-y: auto; padding: calc(var(--safe-t, 0px) + 8vh) 16px 40vh; }
+.acct-box { max-width: 480px; margin: 0 auto; } .acct-box .between { justify-content: space-between; align-items: center; } .acct-box h2 { margin: 0; }
+body > .toast:not(#toast) { z-index: 70; justify-content: center; }

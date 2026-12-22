@@ -1,4 +1,4 @@
-// store.js — IndexedDB persistence. Everything stays on this device.
+// store.js — IndexedDB persistence: the working copy on this device. The account copy, if you sign in, is cloud.js.
 const DB_NAME = 'cbe-tracker';
 const DB_VERSION = 1;
 const KV_KEYS = ['settings', 'routine', 'events', 'meta', 'draft'];
@@ -72,6 +72,17 @@ export async function replaceAll(data) {
   ss.clear();
   KV_KEYS.forEach((k) => { if (data[k] !== undefined && data[k] !== null) kv.put(data[k], k); });
   (data.sessions || []).forEach((s) => ss.put(s));
+  return txDone(t);
+}
+
+/** What a sync brought in, in one transaction: all of it lands or none of it. Leaves the draft and hub state alone. */
+export async function mergeIn({ sessions = [], gone = [], kv = {} }) {
+  const db = await open();
+  const t = db.transaction(['kv', 'sessions'], 'readwrite');
+  const ss = t.objectStore('sessions'), k = t.objectStore('kv');
+  sessions.forEach((s) => ss.put(s));
+  gone.forEach((id) => ss.delete(id));
+  Object.keys(kv).forEach((key) => { if (kv[key] !== undefined && kv[key] !== null) k.put(kv[key], key); });
   return txDone(t);
 }
 

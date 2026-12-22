@@ -3,6 +3,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node tests.js && node tests-desk.js"
+    "test": "node tests.js && node tests-desk.js && node tests-cloud.js"
   }
 }

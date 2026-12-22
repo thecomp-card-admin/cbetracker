@@ -52,11 +52,22 @@ Change `VERSION` in `sw.js` (for example `cbe-v1.0.1`) and upload the changed fi
 - `api/in/cbe`: the next day's lifts (name, best → target, focus flag, step type), the last session's date and day, and the split. Sent 1.5 s after a change, only when it changed.
 - `api/in/cbe_event`: one line per saved session: id, date, day, targets hit, targets, new heaviest sets.
 
-Nothing else leaves the phone: no bodyweight, notes, effort answers, or context tags. The URL and key stay on the device and are left out of backups. Leave either field blank and the app makes no network requests. If the hub is down or you're offline, the app works as normal and retries on the next change or launch.
+Nothing else goes to the hub: no bodyweight, notes, effort answers, or context tags. The URL and key stay on the device and are left out of backups. Leave either field blank and the app makes no network requests. If the hub is down or you're offline, the app works as normal and retries on the next change or launch.
 
 ## Your data
 
-- Data lives only on the device you use. Export a backup from **Settings → Backup** regularly, and keep the file somewhere safe such as iCloud Drive, Google Drive, or email.
+- Your phone holds the working copy. Sign in (**Settings → Account**, a 6-digit email code) and your account holds the full history too, so a lost phone or a deleted icon doesn't lose it. Until you sign in, data lives only on the device you use. A file from **Settings → Backup** is a spare copy either way.
 - **iPhone:** add the app to your Home Screen *before* setting up. The Home Screen app and Safari keep separate storage. Removing the Home Screen icon deletes the app's data.
 - **Android:** clearing Chrome's site data for this site deletes the app's data.
 - To move to a new phone, import your latest backup from **Settings → Backup**.
+
+## Account (v2.4.0)
+
+`cloud.js` syncs through the shared Comp Kit files in `kit/` (copies, don't edit them here) to the same Supabase project as the other apps. No server changes were needed: rows are app `cbe` in `slate_records`, readable only by the signed-in owner.
+
+- Sent: sessions, lifts, day order, events, settings, season flags. Never sent: the desk hub URL and key, an unfinished session, device flags
+- Deletes come only from something you delete in the app. Records missing on launch count as lost and are fetched again
+- Erase signs out first, so the account keeps its copy. Importing a backup while signed in changes the account to match
+- `cloud.js` is loaded after boot. If it is missing or broken the app runs without it
+- Tests: `node tests-cloud.js`; end to end against real Postgres: `KIT=../guess-the-comp CHROME=/usr/bin/google-chrome node tools/e2e/cloud.cjs`
+- Before v2.4.0: branch `backup/v2.3.0`

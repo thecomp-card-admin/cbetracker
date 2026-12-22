@@ -1,4 +1,4 @@
-// app.js — UI for the CBE tracker. Plain JS, no framework. No network unless the optional desk hub is set (desk.js).
+// app.js — UI for the CBE tracker. Plain JS, no framework. No network unless you sign in (cloud.js) or set the desk hub (desk.js).
 // All data lives in IndexedDB on this device (see store.js). Rules live in logic.js.
 import * as L from './logic.js';
 import { defaultRoutine, makeLift, TEMPLATES, routineFromTemplate, liftIdFor } from './routine.js';
@@ -16,6 +16,38 @@ import('./desk.js').then((m) => {
   deskCall('init', { kvGet: store.kvGet, kvSet: store.kvSet });
   if (db.meta && db.meta.setupDone && A) { deskCall('publishHub', db, A); deskCall('flushOutbox', db); }
 }).catch(() => { desk = null; });
+
+// Your account (cloud.js). Same deal: loaded after boot, and the app works the same without it.
+let cloud = null;
+function cloudCall(fn, ...args) { try { return cloud && typeof cloud[fn] === 'function' ? cloud[fn](...args) : undefined; } catch { return undefined; } }
+const signedIn = () => !!cloudCall('signedIn');
+async function startCloud() {
+  try {
+    const m = await import('./cloud.js');
+    m.init({
+      get: () => ({ settings: db.settings, routine: db.routine, sessions: db.sessions, events: db.events, meta: db.meta }),
+      put: cloudPut, refresh: cloudRefresh, exportBackup: () => exportBackup(),
+    });
+    cloud = m;
+    const el = document.getElementById('account'); if (el) cloudCall('mount', el);
+  } catch { cloud = null; }
+}
+/** The account sent something newer: into memory now, onto the phone right after. The draft and hub link are left alone. */
+function cloudPut(d) {
+  const had = new Set(db.sessions.map((s) => s.id)), now = new Set(d.sessions.map((s) => s.id)), was = !!(db.meta && db.meta.setupDone);
+  db.settings = d.settings || {}; db.routine = d.routine && d.routine.days && d.routine.days.length ? d.routine : defaultRoutine(); db.events = d.events || []; db.sessions = d.sessions || [];
+  db.meta = d.meta || {}; db.meta.focus = db.meta.focus || {}; db.meta.seasons = db.meta.seasons || []; db.meta.seasonsSeen = db.meta.seasonsSeen || [];
+  sortSessions();
+  if (!was && db.meta.setupDone) { ui.setup = null; db.meta.setupDraft = null; ui.tab = 'today'; }
+  store.mergeIn({ sessions: db.sessions, gone: [...had].filter((id) => !now.has(id)), kv: { settings: db.settings, routine: db.routine, events: db.events, meta: db.meta } })
+    .catch((err) => toast(`Couldn't save: ${err.message || err}`));
+}
+/** Redraw after a sync, but never under your fingers: not mid-typing, not over an open sheet or form. */
+function cloudRefresh() {
+  const a = document.activeElement;
+  if (ui.sheet || ui.form || ui.fin || document.querySelector('.acct-sheet') || !$('#confirm').hidden || (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName))) return false;
+  recompute(); if (ui.tab !== 'settings') render(); return true;
+}
 
 // ================================================================ utils
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -118,6 +150,7 @@ const reduceMotion = () => !!(window.matchMedia && matchMedia('(prefers-reduced-
 async function saveKV(key) {
   try { await store.kvSet(key, db[key] === undefined ? null : db[key]); }
   catch (err) { toast(`Couldn't save: ${err.message || err}`); }
+  if (key !== 'draft') cloudCall('changed');
 }
 let draftTimer = null;
 function saveDraftSoon() { clearTimeout(draftTimer); draftTimer = setTimeout(() => saveKV('draft'), 300); }
@@ -136,6 +169,7 @@ function recompute() {
   A = L.analyze({ settings: db.settings, routine: db.routine, sessions: db.sessions, events: db.events, meta: db.meta }, todayStr());
   if (JSON.stringify(A.seasons) !== JSON.stringify(db.meta.seasons || [])) { db.meta.seasons = A.seasons; saveKV('meta'); }
   deskCall('publishHub', db, A);
+  cloudCall('changed');
 }
 
 // ================================================================ toast + sheet + confirm
@@ -235,6 +269,7 @@ function render() {
   main.innerHTML = html;
   const look = document.getElementById('look');
   if (look && window.CompLook) window.CompLook.mount(look);
+  const acc = document.getElementById('account'); if (acc) cloudCall('mount', acc);
   bindCharts(main);
   refocus();
 }
@@ -287,9 +322,9 @@ function setupView() {
       </ol></div>
       <div class="field"><label for="su-name">Your name <span class="muted">for your player card · optional</span></label>
         <input id="su-name" class="input" maxlength="28" autocomplete="nickname" data-su-name value="${esc(s.name || '')}" placeholder="e.g. Jordan"></div>
-      <p class="hint small">Everything stays on this phone. Nothing is uploaded unless you turn on the optional desk hub in Settings.</p>
+      <p class="hint small">Everything stays on this phone unless you sign in or turn on the desk hub in Settings.</p>
       <button class="btn primary big" data-act="setup-step" data-step="1">Get started</button>
-      <div class="btn-row"><button class="btn ghost" data-act="import">Restore from a backup</button></div>`;
+      <div class="btn-row"><button class="btn ghost" data-act="account">I already use CBE</button><button class="btn ghost" data-act="import">Restore a backup</button></div>`;
   }
   if (s.step === 1) {
     const cards = TEMPLATES.map((t) => {
@@ -333,7 +368,7 @@ function setupView() {
   return `${stepDots(4)}<div class="title-row"><h1>Almost there</h1><button class="link" data-act="setup-step" data-step="3">Back</button></div>
     <div class="card"><div class="field"><label for="su-bw">Bodyweight (lb) <span class="muted">optional</span></label>
       <input id="su-bw" class="input" inputmode="decimal" data-su-bw value="${esc(s.bw)}" placeholder="e.g. 195"></div>
-      <p class="hint small">Only used to score bodyweight lifts like pull-ups. Stays on this device; editable in Settings.</p></div>
+      <p class="hint small">Only used to score bodyweight lifts like pull-ups. Editable in Settings.</p></div>
     <h2>Focus lifts <span class="muted">${s.focus.length}/5</span></h2>
     <p class="hint">Riley's pitch was 1% in five areas. Focus lifts show first in reports, with their own season pace and CBE badges. You can skip this.</p>
     ${chips}
@@ -1222,7 +1257,7 @@ async function shareCard() {
 }
 function nameSheet() {
   return `<div class="sheet-h"><h2>Your name</h2><button class="btn sm ghost" data-act="close-sheet">Cancel</button></div>
-    <p class="hint">Shown on your player card and its share image. Stays on this device.</p>
+    <p class="hint">Shown on your player card and its share image.</p>
     <div class="field"><input id="nm" class="input" maxlength="28" autocomplete="nickname" data-name-in value="${esc(lifterName())}" placeholder="e.g. Jordan" aria-label="Name"></div>
     <button class="btn primary big" data-act="name-save">Save</button>`;
 }
@@ -1440,7 +1475,7 @@ function settingsView() {
     <h3>You</h3>
     <button class="row-btn" data-act="name-edit"><span>Name<span class="sub">${lifterName() ? esc(lifterName()) : 'Not set · shown on your player card'}</span></span><span class="chev">›</span></button>
     <div class="card"><div class="field"><label for="bw">Bodyweight (lb)</label><input id="bw" class="input" inputmode="decimal" data-setting="bodyweight" value="${esc(db.settings.bodyweight ?? '')}" placeholder="optional"></div>
-      <p class="hint small">Scores bodyweight lifts (load = bodyweight + added). Saved with each session; stays on this device.</p></div>
+      <p class="hint small">Scores bodyweight lifts (load = bodyweight + added). Saved with each session.</p></div>
     <h3>Look</h3>
     <div class="card tight"><div id="look"></div><p class="hint small">Auto follows your phone. This choice stays on this phone.</p></div>
     <h3>Gym</h3>
@@ -1456,8 +1491,10 @@ function settingsView() {
     <div class="card"><p class="hint" style="margin-top:0">Plates your gym has. Plate-loaded and barbell lifts show what to put on each side.</p>
       <div class="field"><label for="bar-w">Barbell weight (lb)</label><select id="bar-w" class="input" data-setting="barWeight">${[45, 35, 33, 25, 20, 15].map((v) => `<option value="${v}" ${barW() === v ? 'selected' : ''}>${v} lb</option>`).join('')}</select></div>
       <div class="chips">${L.PLATE_SIZES.map((p) => `<button class="chip ${myPlates().includes(p) ? 'on' : ''}" data-act="plate-toggle" data-p="${p}" aria-pressed="${myPlates().includes(p)}">${fw(p)}</button>`).join('')}</div></div>
+    <h3>Account</h3>
+    <div class="card"><div id="account" class="acct"><p class="small muted">Loading…</p></div></div>
     <h3>Backup</h3>
-    <div class="card"><p class="hint" style="margin-top:0">Last backup: <b>${lastExp}</b>. Your data lives only on this phone, so export regularly and keep the file in iCloud Drive, Google Drive, or email.</p>
+    <div class="card"><p class="hint" style="margin-top:0">Last backup: <b>${lastExp}</b>. ${signedIn() ? 'Your account holds your history too. A file is your own spare copy.' : 'Until you sign in, your data lives only on this phone. Export regularly and keep the file in iCloud Drive, Google Drive, or email.'}</p>
       <div class="btn-row"><button class="btn primary" data-act="export">Export backup</button><button class="btn" data-act="import">Import backup</button></div>
       <p class="hint small">Storage: ${persist === 'persistent' ? 'persistent ✓ (the browser won\'t clear it on its own)' : `${esc(persist)}`}${persist !== 'persistent' ? ' · <button class="link" data-act="persist">Request persistent storage</button>' : ''}</p></div>
     <h3>Desk hub <span class="muted">optional</span></h3>
@@ -1708,7 +1745,7 @@ async function importBackup(file) {
   try { data = JSON.parse(await file.text()); } catch { toast('That file isn\'t valid JSON.'); return; }
   if (!data || data.app !== 'cbe-tracker' || !data.routine || !Array.isArray(data.sessions)) { toast('That isn\'t a CBE backup.'); return; }
   if (!backupIdsSafe(data)) { toast('That backup has malformed IDs, so it wasn\'t imported.'); return; }
-  const yes = await confirmSheet('Replace all data?', `This replaces everything on this device with the backup from ${data.exportedAt ? new Date(data.exportedAt).toLocaleString() : 'that file'} (${plural(data.sessions.length, 'session')}).`, 'Replace', true);
+  const yes = await confirmSheet('Replace all data?', `This replaces everything on this device with the backup from ${data.exportedAt ? new Date(data.exportedAt).toLocaleString() : 'that file'} (${plural(data.sessions.length, 'session')}).${signedIn() ? ' Your account is changed to match, on every device.' : ''}`, 'Replace', true);
   if (!yes) return;
   // The hub link belongs to this device: keep it, and never take one from a file.
   const settings = { ...redactHub(data.settings || {}) };
@@ -1891,7 +1928,7 @@ const ACT = {
     if (!(await confirmSheet('Delete this session?', 'Its scores, misses, and flags are removed and everything after it recalculates.', 'Delete', true))) return;
     await store.deleteSession(el.dataset.id);
     db.sessions = db.sessions.filter((s) => s.id !== el.dataset.id);
-    recompute(); closeSheet(); render(); toast('Session deleted.');
+    recompute(); cloudCall('changed', true); closeSheet(); render(); toast('Session deleted.');
   },
   'es-check'(el) { const s = ui.edit; s.effort[el.dataset.k] = !s.effort[el.dataset.k]; openSheet(editSessionHTML(s.id), 'edit'); },
   'es-tag'(el) { toggleIn(ui.edit.tags, el.dataset.t, 99); openSheet(editSessionHTML(ui.edit.id), 'edit'); },
@@ -1981,12 +2018,14 @@ const ACT = {
     await saveKV('settings'); recompute(); render();
     toast(el.dataset.k === 'hubUrl' ? 'Hub URL cleared. Hub link off.' : 'App key cleared. Hub link off.');
   },
+  account() { if (cloud) cloudCall('openSheet'); else toast('Sign-in didn\'t load. Check your connection and reopen the app.'); },
   export() { exportBackup(); },
   import() { $('#import-file').click(); },
   async persist() { db.meta.persist = await store.requestPersist(); await saveKV('meta'); render(); toast(db.meta.persist === 'persistent' ? 'Storage is now persistent.' : 'The browser kept best-effort storage. Install to the home screen and back up regularly.'); },
   async erase() {
-    if (!(await confirmSheet('Erase everything?', 'All sessions, settings, and your routine numbers on this device will be deleted. Export a backup first if you might want them.', 'Erase', true))) return;
-    if (!(await confirmSheet('Are you sure?', 'This cannot be undone.', 'Erase all data', true))) return;
+    if (!(await confirmSheet('Erase everything?', `All sessions, settings, and your routine numbers on this device will be deleted. ${signedIn() ? 'You are signed out first, and your account keeps its copy.' : 'Export a backup first if you might want them.'}`, 'Erase', true))) return;
+    if (!(await confirmSheet('Are you sure?', signedIn() ? 'You can sign in again to get your history back.' : 'This cannot be undone.', 'Erase all data', true))) return;
+    await cloudCall('unlink');
     await store.replaceAll({});
     location.reload();
   },
@@ -2153,6 +2192,7 @@ async function boot() {
   if (db.draft && db.draft.rest) showRest();
   launchChecks();
   registerSW();
+  startCloud();
 }
 
 document.addEventListener('click', (e) => {
