@@ -95,12 +95,23 @@ function orderedLiftIds(ids) {
 const liftName = (id) => (lift(id) ? lift(id).name : id);
 const starName = (id) => `${focusNow().includes(id) ? '<span class="star" aria-label="Focus lift">★</span>' : ''}${esc(liftName(id))}`;
 /** The CBE mark: three steps up, the top one gold (your best), the purple bracket above it (the next step). */
-const markSVG = (cls = 'mark') => `<svg class="${cls}" viewBox="0 0 312 288" aria-hidden="true"><rect x="0" y="192" width="96" height="96" rx="14" fill="currentColor" fill-opacity=".32"/><rect x="108" y="118" width="96" height="170" rx="14" fill="currentColor" fill-opacity=".62"/><rect x="216" y="44" width="96" height="244" rx="14" fill="var(--gold)"/><path d="M216 22V14a14 14 0 0 1 14-14h68a14 14 0 0 1 14 14v8" fill="none" stroke="var(--accent-line)" stroke-width="16" stroke-linecap="round"/></svg>`;
+const markSVG = (cls = 'mark') => `<svg class="${cls}" viewBox="0 0 312 288" aria-hidden="true"><rect x="0" y="192" width="96" height="96" rx="14" fill="currentColor" fill-opacity=".32"/><rect x="108" y="118" width="96" height="170" rx="14" fill="currentColor" fill-opacity=".62"/><rect x="216" y="44" width="96" height="244" rx="14" fill="var(--gold)"/><path d="M216 22V14a14 14 0 0 1 14-14h68a14 14 0 0 1 14 14v8" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round"/></svg>`;
 function appBar() {
   const r = careerNow().rank;
   return `<header class="appbar"><div class="brand">${markSVG()}<span class="wordmark">CBE</span></div>
     <button class="rank-chip tier-${r.id}" data-act="tab" data-tab="career" aria-label="Your career: ${esc(r.name)}">${esc(r.name)}<span class="chev">›</span></button></header>`;
 }
+/** Clank, the weight plate. He turns up for one thing only: a new heaviest. Drawing only, nothing stored. */
+const clankSVG = (cls = 'clank') => `<svg class="${cls}" viewBox="0 0 120 120" aria-hidden="true"><g class="cl-arms" stroke="#111" stroke-width="8" stroke-linecap="round"><path d="M10 62L2 44"/><path d="M110 62l8-18"/></g><circle cx="60" cy="60" r="50" fill="#1a1a1a" stroke="#3b3b3b" stroke-width="5"/><circle cx="60" cy="60" r="38" fill="none" stroke="#4d4d4d" stroke-width="2.5"/>
+<path d="M24 38A42 42 0 0 1 50 19" fill="none" stroke="#777" stroke-width="5" stroke-linecap="round"/><circle cx="60" cy="30" r="7" fill="#d9a92f"/><circle cx="60" cy="30" r="3" fill="#1a1a1a"/><ellipse cx="44" cy="55" rx="7.5" ry="9.5" fill="#fff"/><ellipse cx="76" cy="55" rx="7.5" ry="9.5" fill="#fff"/><circle cx="46" cy="57" r="4" fill="#111"/><circle cx="78" cy="57" r="4" fill="#111"/><path d="M34 42l18 3M86 42l-18 3" stroke="#fff" stroke-width="4" stroke-linecap="round"/>
+<path d="M38 73h44c-1 15-10 22-22 22s-21-7-22-22z" fill="#fff"/><path d="M38 81h44M52 73v21M68 73v21" stroke="#1a1a1a" stroke-width="2.5"/></svg>`;
+/** The gold band for a new heaviest: the number, then what it beat. `prev` is the heaviest before today. */
+function heaviestHTML(lf, ev, prev, fresh) {
+  const w = lf.bodyweight ? (ev.w > 0 ? `BW+${fw(ev.w)}` : 'BW') : fw(ev.w);
+  const up = Number.isFinite(prev) && ev.w > prev ? ` ${fw(L.rw(ev.w - prev))} lb more than you had ever moved.` : '';
+  return `<div class="clank-band${fresh ? ' in' : ''}" role="status">${clankSVG()}<div><b>Heaviest yet.</b><span>${esc(w)} for ${ev.r}.${up}</span></div></div>`;
+}
+const topHeaviest = (events) => events.filter((e) => e.type === 'heaviest').sort((a, b) => b.w - a.w)[0] || null;
 const reduceMotion = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
 
 // ================================================================ persistence
@@ -222,6 +233,8 @@ function render() {
   else if (ui.tab === 'review') html = reviewView();
   else html = settingsView();
   main.innerHTML = html;
+  const look = document.getElementById('look');
+  if (look && window.CompLook) window.CompLook.mount(look);
   bindCharts(main);
   refocus();
 }
@@ -479,7 +492,7 @@ function heroProgHTML() {
   const p = dayProgress();
   const w = p.sets ? Math.round((p.done / p.sets) * 100) : 0;
   return `<div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="${p.sets}" aria-valuenow="${p.done}" aria-label="Working sets done"><span style="width:${w}%"></span></div>
-    <span class="dh-count">${p.done}/${p.sets} sets${p.complete ? ` · ${p.hit}/${p.complete} targets hit` : ''}</span>`;
+    <span class="dh-count">${p.done} of ${p.sets} sets${p.complete ? ` · ${p.hit}/${p.complete} targets hit` : ''}</span>`;
 }
 function patchHero() {
   const el = document.getElementById('dh-prog'); if (el) el.innerHTML = heroProgHTML();
@@ -503,10 +516,9 @@ function todayView() {
   const streak = CR.streak.weeks >= 2 ? ` · ${CR.streak.weeks}-week streak` : '';
   return `${appBar()}
     <section class="day-hero">
-      <div class="top-row"><div class="eyebrow">Next up · Session ${CR.sessions + 1}</div>${seasonChip()}</div>
-      <h1 class="dh-name">${esc(day.name)}</h1>
-      <div class="dh-sub">${plural(p.lifts, 'lift')} · ${plural(p.sets, 'working set')}${streak}</div>
+      <h1 class="dh-name" style="--len:${Math.max(5, day.name.length)}">${esc(day.name)}</h1>
       <div class="dh-prog" id="dh-prog">${heroProgHTML()}</div>
+      <div class="dh-sub"><span>Session ${CR.sessions + 1} · ${plural(p.lifts, 'lift')}${streak}</span>${seasonChip()}</div>
       <div class="day-chips" role="group" aria-label="Training day">${chips}</div>
     </section>
     ${banners.join('')}
@@ -556,11 +568,12 @@ function doneCard(id) {
   const vs = P.number > 0 ? (sc / P.number - 1) * 100 : null;
   const ev = L.chSession(P.ch, work).events;
   const heavy = ev.some((e) => e.type === 'heaviest');
+  const mascot = heavy ? clankSVG('clank sm') : '';
   const stamp = dl.held ? '<span class="stamp held">Held</span>' : hit ? '<span class="stamp hit">✓ Target hit</span>' : '<span class="stamp miss">Best holds</span>';
   const fresh = ui.justDone === id ? ' fresh' : '';
   return `<section class="card lift folded${hit ? ' is-hit' : ''}${heavy ? ' is-best' : ''}${fresh}" id="card-${id}">
     <button class="fold-row" data-act="expand" data-id="${id}" aria-expanded="false" aria-label="${esc(lf.name)}: done. Show sets">
-      <span class="grow"><span class="lift-title">${star}${esc(lf.name)}</span>
+      ${mascot}<span class="grow"><span class="lift-title">${star}${esc(lf.name)}</span>
         <span class="lift-meta">${esc(fsl(lf, L.heavyFirst(work.filter(L.isDone))))} · score ${f1(sc)} <span class="${ok(vs) && vs >= 0 ? 'up' : 'down'}">${pct(vs)}</span></span></span>
       <span class="fold-r">${stamp}${heavy ? '<span class="stamp gold">🏆 Career best</span>' : ev.length ? '<span class="stamp gold-soft">🏆 Rep record</span>' : ''}</span>
     </button></section>`;
@@ -589,7 +602,11 @@ function liftCard(id) {
   const meta = [L.EQUIPMENT_LABEL[lf.equipment], lf.repMin === lf.repMax ? `${lf.repMin} reps` : `${lf.repMin}–${lf.repMax} reps`,
     incLabel(lf), lf.perSide ? 'per side' : '', lf.bodyweight ? 'bodyweight + added' : '',
     !lf.bodyweight && lf.base ? `base ${fw(lf.base)} lb` : ''].filter(Boolean).join(' · ');
-  const flags = L.chSession(P.ch, dl.work.map((s) => ({ ...s, w: num(s.w), r: num(s.r) }))).flags;
+  const today = L.chSession(P.ch, dl.work.map((s) => ({ ...s, w: num(s.w), r: num(s.r) })));
+  const flags = today.flags;
+  const heaviest = topHeaviest(today.events);
+  const last = lastEntry(id);
+  const lastSets = last && last.work ? L.heavyFirst(last.work.filter(L.isDone)) : [];
   const rows = [];
   if (dl.ramp.length) rows.push('<div class="set-group-label">Ramp</div>', ...dl.ramp.map((s, i) => setRow(id, 'ramp', i, s, null, null, `R${i + 1}`, off)));
   if (dl.ramp.length || dl.drop.length) rows.push('<div class="set-group-label">Working</div>');
@@ -600,13 +617,15 @@ function liftCard(id) {
   return `<section class="card lift" id="card-${id}">
     <div class="lift-h"><div><div class="lift-title">${star}${esc(lf.name)}</div><div class="lift-meta">${esc(meta)}</div></div><div class="badges">${badges.join('')}</div></div>
     <div class="lift-stats">
-      <div class="tgt-block"><span class="k">Today's target</span><span class="tgt">${esc(fsl(lf, dl.target))}</span>${kindTag}</div>
+      <div class="tgt-block"><span class="k">Today's target</span><span class="tgt" style="--len:${fsl(lf, dl.target).length}">${esc(fsl(lf, dl.target))}</span>${kindTag}</div>
+      ${lastSets.length ? `<div class="kv"><span class="k">Last time</span><span class="v">${esc(fsl(lf, lastSets))}</span></div>` : ''}
       <div class="kv"><span class="k">Number</span><span class="v">${f1(P.number)}</span></div>
       <div class="kv"><span class="k">Career best</span><span class="v">${esc(chText)}</span>${chSub ? `<span class="k">${esc(chSub)}</span>` : ''}</div>
     </div>
     ${platesHTML(lf, dl.target)}
     ${suggestHTML(id)}
     <div class="sets">${rows.join('')}</div>
+    ${heaviest ? heaviestHTML(lf, heaviest, P.ch.heaviest, ui.celebrate && ui.celebrate.id === id && ui.celebrate.big) : ''}
     <div class="lift-foot">
       <button class="btn" data-act="add-set" data-id="${id}">+ Set</button>${extra}
       <button class="btn ${dl.held ? 'on' : ''}" data-act="hold" data-id="${id}" aria-pressed="${dl.held}">Hold</button>
@@ -664,6 +683,8 @@ function goNext(id, liftDone) {
   const visible = (el) => { const r = el.getBoundingClientRect(); const bottom = window.innerHeight - (document.body.classList.contains('resting') ? 230 : 160); return r.top >= 60 && r.bottom <= bottom; };
   if (!liftDone) {
     const row = document.querySelector(`#card-${CSS.escape(id)} .set.work.next`);
+    const band = document.querySelector(`#card-${CSS.escape(id)} .clank-band.in`);
+    if (band && !visible(band)) { band.scrollIntoView({ behavior: smooth, block: 'center' }); return; }
     if (row && !visible(row)) row.scrollIntoView({ behavior: smooth, block: 'center' });
     return;
   }
@@ -876,7 +897,7 @@ function confetti() {
   document.body.appendChild(cv);
   const g = cv.getContext('2d'); g.scale(dpr, dpr);
   const cs = getComputedStyle(document.documentElement);
-  const colors = [cs.getPropertyValue('--gold').trim() || '#e8b43a', '#f6d77a', cs.getPropertyValue('--accent-line').trim() || '#9085e9', '#ffffff'];
+  const colors = [cs.getPropertyValue('--gold').trim() || '#e8b43a', '#f6d77a', '#8a8a8d', cs.getPropertyValue('--text').trim() || '#ffffff'];
   const P = Array.from({ length: 110 }, () => ({ x: innerWidth / 2 + (Math.random() - 0.5) * 80, y: innerHeight * 0.32, vx: (Math.random() - 0.5) * 11, vy: -Math.random() * 12 - 4, s: 4 + Math.random() * 5, r: Math.random() * 6, vr: (Math.random() - 0.5) * 0.4, c: colors[(Math.random() * colors.length) | 0] }));
   const t0 = performance.now();
   const frame = (t) => {
@@ -921,6 +942,7 @@ function reportHTML(sid, fresh = false) {
       <div class="final-score"><div class="rating-v">${f0(rating)}</div><div class="rating-k">Session rating<span>1000 = your normal day</span></div></div>
       <div class="stamps"><span class="stamp ${st.targets && st.hits === st.targets ? 'hit' : ''}">${st.hits}/${st.targets} targets</span>${heavyN ? `<span class="stamp gold">🏆 ${plural(heavyN, 'career best')}</span>` : ''}<span class="stamp">Effort ${eff(st.effort)}</span></div>
     </div>
+    ${fresh && heavyN ? `<div class="clank-band">${clankSVG()}<div><b>Heaviest yet.</b><span>${st.ch.filter((c) => c.type === 'heaviest').map((c) => `${esc(liftName(c.liftId))}: ${fw(c.w)} for ${c.r}.`).slice(0, 3).join(' ')}</span></div></div>` : ''}
     ${st.unclean ? '<p class="verdict">Form check: reps weren\'t clean, so every best holds and today\'s targets repeat.</p>' : verdict ? `<p class="verdict">${verdict}</p>` : ''}
     ${earnedHTML}
     ${st.held || st.skipped ? `<p class="hint small">Held ${st.held} · skipped ${st.skipped}: no targets, no misses.</p>` : ''}
@@ -1136,16 +1158,16 @@ async function cardPNG(CR) {
   const g = cv.getContext('2d');
   const css = getComputedStyle(document.documentElement);
   const col = (v, d) => (css.getPropertyValue(v).trim() || d);
-  const gold = col('--gold', '#e8b43a'), purple = col('--accent-line', '#9085e9');
+  const gold = col('--gold', '#e8b43a'), chalk = '#ffffff';
   const D = (w, px) => `${w} ${px}px "Barlow Condensed", system-ui, sans-serif`;
   const bg = g.createRadialGradient(W * 0.2, H * 0.1, 40, W * 0.4, H * 0.4, H);
-  bg.addColorStop(0, '#2d2570'); bg.addColorStop(0.5, '#15131e'); bg.addColorStop(1, '#0b0b0c');
+  bg.addColorStop(0, '#333335'); bg.addColorStop(0.5, '#161617'); bg.addColorStop(1, '#0b0b0b');
   g.fillStyle = bg; g.fillRect(0, 0, W, H);
   // frame: gold only when a season CBE has been earned
   const earned = CR.rank.level >= 2;
   const fr = g.createLinearGradient(0, 0, W, H);
   if (earned) { fr.addColorStop(0, '#f6d77a'); fr.addColorStop(0.5, gold); fr.addColorStop(1, '#a87b1c'); }
-  else if (CR.rank.level === 1) { fr.addColorStop(0, purple); fr.addColorStop(1, '#4b3fb0'); }
+  else if (CR.rank.level === 1) { fr.addColorStop(0, chalk); fr.addColorStop(1, '#8a8a8d'); }
   else { fr.addColorStop(0, '#d7d6d0'); fr.addColorStop(1, '#6c6b66'); }
   g.lineWidth = 18; g.strokeStyle = fr;
   const rr = (x, y, w, h, r) => { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); };
@@ -1155,7 +1177,7 @@ async function cardPNG(CR) {
   g.fillStyle = 'rgba(255,255,255,.32)'; rr(mx, my + 192 * ms, 96 * ms, 96 * ms, 5); g.fill();
   g.fillStyle = 'rgba(255,255,255,.62)'; rr(mx + 108 * ms, my + 118 * ms, 96 * ms, 170 * ms, 5); g.fill();
   g.fillStyle = gold; rr(mx + 216 * ms, my + 44 * ms, 96 * ms, 244 * ms, 5); g.fill();
-  g.strokeStyle = purple; g.lineWidth = 6; g.lineCap = 'round'; g.beginPath(); g.moveTo(mx + 216 * ms, my + 22 * ms); g.lineTo(mx + 216 * ms, my + 4); g.lineTo(mx + 312 * ms, my + 4); g.lineTo(mx + 312 * ms, my + 22 * ms); g.stroke();
+  g.strokeStyle = chalk; g.lineWidth = 6; g.lineCap = 'round'; g.beginPath(); g.moveTo(mx + 216 * ms, my + 22 * ms); g.lineTo(mx + 216 * ms, my + 4); g.lineTo(mx + 312 * ms, my + 4); g.lineTo(mx + 312 * ms, my + 22 * ms); g.stroke();
   g.fillStyle = '#fff'; g.font = D(800, 64); g.textBaseline = 'alphabetic'; g.fillText('CBE', 212, 196);
   g.textAlign = 'right'; g.fillStyle = 'rgba(255,255,255,.7)'; g.font = D(600, 44);
   g.fillText(A.currentSeason >= 0 ? `SEASON ${A.currentSeason + 1}` : 'PRESEASON', W - 96, 190);
@@ -1165,7 +1187,7 @@ async function cardPNG(CR) {
   let size = 150; g.font = D(800, size);
   while (g.measureText(name).width > W - 192 && size > 60) { size -= 6; g.font = D(800, size); }
   g.fillStyle = '#fff'; g.fillText(name, 96, 470);
-  g.font = D(800, 84); g.fillStyle = earned ? gold : CR.rank.level === 1 ? purple : '#c3c2b7';
+  g.font = D(800, 84); g.fillStyle = earned ? gold : CR.rank.level === 1 ? chalk : '#c3c2b7';
   g.fillText(CR.rank.name.toUpperCase(), 96, 575);
   if (CR.signature) {
     g.font = D(600, 44); g.fillStyle = 'rgba(255,255,255,.62)'; g.fillText('SIGNATURE LIFT', 96, 668);
@@ -1419,6 +1441,8 @@ function settingsView() {
     <button class="row-btn" data-act="name-edit"><span>Name<span class="sub">${lifterName() ? esc(lifterName()) : 'Not set · shown on your player card'}</span></span><span class="chev">›</span></button>
     <div class="card"><div class="field"><label for="bw">Bodyweight (lb)</label><input id="bw" class="input" inputmode="decimal" data-setting="bodyweight" value="${esc(db.settings.bodyweight ?? '')}" placeholder="optional"></div>
       <p class="hint small">Scores bodyweight lifts (load = bodyweight + added). Saved with each session; stays on this device.</p></div>
+    <h3>Look</h3>
+    <div class="card tight"><div id="look"></div><p class="hint small">Auto follows your phone. This choice stays on this phone.</p></div>
     <h3>Gym</h3>
     <div class="card"><div class="field"><label for="rest-sec">Rest timer</label><select id="rest-sec" class="input" data-setting="restSec">${REST_CHOICES.map((v) => `<option value="${v}" ${restSec() === v ? 'selected' : ''}>${v ? `${clock(v * 1000)} after each set` : 'Off'}</option>`).join('')}</select></div>
       <div class="toggle-row"><span>Sound when rest is up <span class="muted small">(phone must be unmuted)</span></span><button class="switch ${restSound() ? 'on' : ''}" data-act="rest-sound" aria-pressed="${restSound()}" aria-label="Rest timer sound"></button></div>
@@ -1795,7 +1819,8 @@ const ACT = {
         const ev = res.events.find((e) => e.set === c.i);
         if (ev) {
           celebrate(c.id, c.i, ev.type === 'heaviest');
-          toast(ev.type === 'heaviest' ? `🏆 Career best. ${fw(ev.w)} × ${ev.r}: the heaviest you've ever moved it.` : `🏆 Career best. ${ev.total} reps at ${fw(ev.w)}: more than ever.`, { gold: true });
+          // Clank's band on the card says it for a new heaviest; the toast steps in when the lift folds away
+          if (ev.type !== 'heaviest' || liftComplete(c.id)) toast(ev.type === 'heaviest' ? `🏆 Career best. ${fw(ev.w)} × ${ev.r}: the heaviest you've ever moved it.` : `🏆 Career best. ${ev.total} reps at ${fw(ev.w)}: more than ever.`, { gold: true });
         }
       }
     } else c.s.done = false;

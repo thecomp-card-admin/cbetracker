@@ -1,5 +1,17 @@
 # CBE identity
 
+> **2.3.0 (approved by VP 22 Dec 2026):** black and white with huge type replaces the dark purple look, light joins dark, and Clank joins the app. Where this section and the older text differ, this section wins. Name, mark, voice, ranks, numbers and rules are unchanged.
+
+## Look (2.3.0)
+- Black, white and two greys. The set you are on is the one inverted row. Purple is gone: actions are ink. Green, amber and red still mean hit, miss and behind.
+- **Gold is still earned.** As a fill it carries black text (`--gold`); gold words on white use `--gold-ink`.
+- Settings > Look: Auto (follows the phone), Light, Dark. Kept on the phone (localStorage `cbe:look`); not in backups or the hub.
+- The day name fills the width (`--len` sizes it), then the target. No boxes around an open lift.
+- The player card stays black in both looks: it is a card, and the shared image is drawn to match.
+- The strip behind the iPhone clock stays black in both looks, because iOS draws the clock in white there.
+- **Clank**, a grinning weight plate (`clankSVG`), turns up for one thing only: a new heaviest. He rolls in on a gold band with the number and what it beat, stays on the folded lift, and shows on the Final. Not for rep records, not for ordinary hits. If the session is marked not clean, he is not on the Final, because nothing counted.
+- The feel (scale, black and white, pill buttons) was studied from awesome-design-md's nike file. No logos, slogans, names or fonts from it; the type is still Barlow Condensed (OFL).
+
 **Name:** CBE: Career Best Effort. Home screen: **CBE**.
 The acronym was already the home-screen name and the program's name; "Tracker" said nothing. The full name says the promise.
 
