@@ -12,7 +12,7 @@ import { createSync } from './kit/sync.js';
 import { mountAccount, openAccountSheet } from './kit/account-ui.js';
 import { SUPABASE } from './config.js';
 
-export const APP = 'cbe', VERSION = '2.4.0';
+export const APP = 'cbe', VERSION = '2.4.1';
 const MKEY = `${APP}:sync`;
 const LOCAL_META = ['persist', 'setupDraft', 'seasons', 'lastExportAt']; // this device only, or worked out again from the sessions
 const OK_ID = /^[A-Za-z0-9_-]{1,80}$/;
@@ -69,10 +69,19 @@ export function heal(meta, data) {
   return n;
 }
 
+/** What the signed-in card says under the sync line. */
+export function accountNote(d) {
+  const n = d && d.sessions ? d.sessions.length : 0;
+  return n
+    ? `${n} session${n === 1 ? '' : 's'} here. Each sync copies your full history to your account. Only you can read it. The desk hub link and an unfinished session stay on this device.`
+    : 'No lifts here or in your account yet. If you train with CBE on a phone, open it there and sign in under Settings, Account. Until then that phone has the only copy.';
+}
+
 let acct = null, sync = null, H = null, subs = [], timer = null, dirtyView = false, autoClose = false;
 const words = {
   pitch: 'Sign in to keep every lift in your account, so losing this phone doesn\'t lose your history. It still works with no signal.',
-  homeScreen: 'Your account now holds your full history. Only you can read it. The desk hub link and an unfinished session stay on this phone.',
+  // Read again each time the card is drawn (the kit turns it into text), so it never claims a history that isn't there.
+  homeScreen: { toString: () => accountNote(H.get()) },
 };
 const opts = () => ({ store: { download: H.exportBackup }, hasData: () => toRecords(H.get()).length > 0, words });
 

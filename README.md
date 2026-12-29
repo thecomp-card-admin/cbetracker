@@ -71,3 +71,4 @@ Nothing else goes to the hub: no bodyweight, notes, effort answers, or context t
 - `cloud.js` is loaded after boot. If it is missing or broken the app runs without it
 - Tests: `node tests-cloud.js`; end to end against real Postgres: `KIT=../guess-the-comp CHROME=/usr/bin/google-chrome node tools/e2e/cloud.cjs`
 - Before v2.4.0: branch `backup/v2.3.0`
+- v2.4.1 (29 Dec 2026): the signed-in card counts the sessions it holds. Before, it said "your account now holds your full history" on an empty account

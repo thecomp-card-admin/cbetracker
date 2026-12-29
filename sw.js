@@ -1,5 +1,5 @@
 // sw.js — offline cache. Bump VERSION on every deploy so phones pick up the new files on next launch.
-const VERSION = 'cbe-v2.4.0';
+const VERSION = 'cbe-v2.4.1';
 const ASSETS = [
   './',
   'index.html',
