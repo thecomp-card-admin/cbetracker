@@ -32,15 +32,19 @@ async function startCloud() {
     const el = document.getElementById('account'); if (el) cloudCall('mount', el);
   } catch { cloud = null; }
 }
-/** The account sent something newer: into memory now, onto the phone right after. The draft and hub link are left alone. */
-function cloudPut(d) {
+/** The account sent something newer: into memory now, onto the phone right after, with the sync's own history in the same
+ *  transaction (hist). Returns false when the phone couldn't save it, so the sync knows. The draft and hub link are left alone. */
+async function cloudPut(d, { hist, memory } = {}) {
   const had = new Set(db.sessions.map((s) => s.id)), now = new Set(d.sessions.map((s) => s.id)), was = !!(db.meta && db.meta.setupDone);
   db.settings = d.settings || {}; db.routine = d.routine && d.routine.days && d.routine.days.length ? d.routine : defaultRoutine(); db.events = d.events || []; db.sessions = d.sessions || [];
   db.meta = d.meta || {}; db.meta.focus = db.meta.focus || {}; db.meta.seasons = db.meta.seasons || []; db.meta.seasonsSeen = db.meta.seasonsSeen || [];
   sortSessions();
   if (!was && db.meta.setupDone) { ui.setup = null; db.meta.setupDraft = null; ui.tab = 'today'; }
-  store.mergeIn({ sessions: db.sessions, gone: [...had].filter((id) => !now.has(id)), kv: { settings: db.settings, routine: db.routine, events: db.events, meta: db.meta } })
-    .catch((err) => toast(`Couldn't save: ${err.message || err}`));
+  if (memory) return true;
+  try {
+    await store.mergeIn({ sessions: db.sessions, gone: [...had].filter((id) => !now.has(id)), kv: { settings: db.settings, routine: db.routine, events: db.events, meta: db.meta, cloudSync: hist } });
+    return true;
+  } catch (err) { toast(`Couldn't save: ${err.message || err}`); return false; }
 }
 /** Redraw after a sync, but never under your fingers: not mid-typing, not over an open sheet or form. */
 function cloudRefresh() {

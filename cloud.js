@@ -5,15 +5,21 @@
 // Records: session/<id>, event/<id>, lift/<id>, set/days (day order), set/settings, set/meta.
 // Never sent: the desk hub URL and key, an unfinished session draft, and this device's own flags.
 //
-// Deletes only ever come from something you deleted here. If a record we synced before is missing on launch (cleared
-// storage, or the phone died mid-save), that is a lost copy, not a delete: heal() forgets it and the account sends it back.
+// Deletes only ever come from something you deleted here. A record that is only missing (cleared storage, a phone that died
+// mid-save, another tab's newer save, a backup without it) is a lost copy: it is taken from the other tab or asked for again.
+//
+// The sync history lives in IndexedDB next to the data (key `cloudSync`), so what a sync brings in and the note that it
+// came in are one transaction: both land or neither does. Before 2.5.0 it was in localStorage, on its own.
 import { createAccount } from './kit/account.js';
 import { createSync } from './kit/sync.js';
 import { mountAccount, openAccountSheet } from './kit/account-ui.js';
+import { ask } from './kit/backup.js';
+import { FULL, MOVED, binAdd, clone, freshHist, index, markDelete, markEdit, oldHist, saveFailed, saveWorked, sig, split } from './kit/merge.js';
+import * as disk from './store.js';
 import { SUPABASE } from './config.js';
 
-export const APP = 'cbe', VERSION = '2.4.1';
-const MKEY = `${APP}:sync`;
+export const APP = 'cbe', VERSION = '2.5.0';
+const MKEY = `${APP}:sync`, HKEY = 'cloudSync';
 const LOCAL_META = ['persist', 'setupDraft', 'seasons', 'lastExportAt']; // this device only, or worked out again from the sessions
 const OK_ID = /^[A-Za-z0-9_-]{1,80}$/;
 const without = (o, keys) => { const c = { ...(o || {}) }; keys.forEach((k) => delete c[k]); return c; };
@@ -64,7 +70,7 @@ export function heal(meta, data) {
   if (!meta || !meta.recs) return 0;
   const have = new Set(toRecords(data).map((r) => `${r.store}/${r.id}`));
   let n = 0;
-  Object.keys(meta.recs).forEach((k) => { if (!meta.recs[k].x && !have.has(k)) { delete meta.recs[k]; n += 1; } });
+  Object.keys(meta.recs).forEach((k) => { if (!meta.recs[k].x && !meta.recs[k].n && !have.has(k)) { delete meta.recs[k]; n += 1; } });
   if (n) meta.cursor = null;
   return n;
 }
@@ -85,29 +91,137 @@ const words = {
 };
 const opts = () => ({ store: { download: H.exportBackup }, hasData: () => toRecords(H.get()).length > 0, words });
 
-/** h: { get() → {settings, routine, sessions, events, meta}, put(data), refresh() → true when it could redraw, exportBackup() } */
+// ---- The working copy, as the kit sees it (what kit/store.js is for the other apps)
+// seen = what this tab last knew, record by record. What differs from it in memory is something you did in this tab.
+let hist = null, seen = new Map(), routineRef = null, chain = Promise.resolve(), ready = null, decided = null;
+// Other tabs hear about every save, so each one works on what is really stored. Signed out too.
+let line = null; try { line = new BroadcastChannel(`${APP}-saved`); } catch { line = null; }
+const shout = () => { try { if (line) line.postMessage(1); } catch { /* closed */ } };
+async function catchUp() { await ready; const was = dirtyView; await alone(async () => { const h = await readHist(); await fromDisk(h); if (!mark.next) hist = h; }); if (dirtyView && !was) paint(); }
+const recsOf = (d) => index(toRecords(d));
+const look = (d) => { const m = new Map(); recsOf(d).forEach((r, k) => m.set(k, sig(r.data))); return m; };
+/** One at a time, across tabs too. */
+function alone(f) {
+  const go = () => (navigator.locks && navigator.locks.request ? navigator.locks.request(`${APP}-hist`, f) : f());
+  const p = chain.then(go, go); chain = p.catch(() => {}); return p;
+}
+const inMemory = (d) => { H.put(d, { memory: true }); dirtyView = true; };
+
+async function prepare() {
+  let h = null; try { h = await disk.kvGet(HKEY); } catch { h = null; }
+  if (!h || !h.recs) {
+    h = freshHist();
+    let raw = null; try { raw = JSON.parse(localStorage.getItem(MKEY) || 'null'); } catch { raw = null; }
+    if (raw && raw.recs && raw.linked && toRecords(H.get()).length) binAdd(APP, oldHist(raw, h, H.get(), toRecords));
+    await disk.kvSet(HKEY, h);
+  }
+  heal(h, H.get());
+  hist = h; seen = look(H.get()); routineRef = H.get().routine;
+}
+/** The history as saved now. A restored backup empties the store it lives in: then this tab's own copy goes on. */
+async function readHist() {
+  const h = await disk.kvGet(HKEY);
+  return h && h.recs ? h : hist ? clone(hist) : freshHist();
+}
+/** What another tab saved since: into memory, unless you changed the same record here. */
+async function fromDisk(h) {
+  const all = await disk.loadAll(), there = recsOf(all); if (!there.size) return;
+  const d = clone(H.get()), here = recsOf(d); if (!here.size) return;
+  let n = 0;
+  there.forEach((r, k) => {
+    const s = sig(r.data), l = here.get(k), m = h.recs[k], mine = l ? sig(l.data) : '';
+    if (s === mine || (m && m.x)) return;
+    if (l && (seen.get(k) !== mine || !m || m.h !== s)) return;     // yours is newer, or the saved one isn't the known one
+    if (!l && seen.has(k)) return;                                  // you just deleted it here
+    try { applyRecord(d, r.store, r.id, clone(r.data)); } catch { return; }
+    seen.set(k, s); n += 1;
+  });
+  here.forEach((r, k) => { const m = h.recs[k]; if (m && m.x && !there.has(k) && seen.get(k) === sig(r.data)) { applyRecord(d, r.store, r.id, null); seen.delete(k); n += 1; } });
+  if (n) { const whole = H.get().routine !== routineRef; inMemory(d); if (!whole) routineRef = H.get().routine; }
+}
+/** What you did in this tab since the last look, noted under each record's own name. Returns how many. */
+function mark(h) {
+  const d = H.get(), now = recsOf(d); if (!now.size) return 0;       // not set up, or being erased: says nothing about the account
+  const inside = signedIn(), whole = d.routine !== routineRef;       // the routine object itself changed: a backup was restored
+  if (whole && h.linked && !decided) return 0;                       // asked first, see changed()
+  let n = 0; const next = new Map();
+  now.forEach((r, k) => {
+    const s = sig(r.data); next.set(k, s); if (seen.get(k) === s) return;
+    if (whole && decided === 'keep' && h.recs[k] && !h.recs[k].x && h.recs[k].h !== s) { h.recs[k].s = 1; h.cursor = null; n += 1; return; }
+    if (markEdit(h, k, r, undefined, inside, !h.recs[k] && /^(set|lift)\//.test(k))) n += 1;   // a fresh setup never beats the plan and settings in the account
+  });
+  seen.forEach((s, k) => { if (now.has(k)) return; if (whole && decided !== 'match') { delete h.recs[k]; h.cursor = null; } else markDelete(h, k, undefined, inside); n += 1; });
+  h.recs = h.recs || {}; mark.next = next;
+  return n;
+}
+const settle = () => { if (mark.next) { seen = mark.next; mark.next = null; routineRef = H.get().routine; decided = null; } };
+
+const working = {
+  demo: false, persistent: true,
+  get: () => H.get(),
+  subscribe: (f) => { subs.push(f); return () => { subs = subs.filter((x) => x !== f); }; },
+  guardOld: () => { try { if (localStorage.getItem(MKEY) !== MOVED) localStorage.setItem(MKEY, MOVED); } catch { /* private mode */ } },
+  peek: async () => { await ready; await chain; return { data: H.get(), hist: hist || freshHist() }; },
+  /** fn(data, hist) → 'data', 'hist' or nothing. Saved as one, or not at all (then false). */
+  tx: async (fn) => { await afterRestore(); return alone(async () => {
+    const h = await readHist(); await fromDisk(h);
+    const acts = mark(h), acted = mark.next; const d = clone(H.get()), was = recsOf(d); was.forEach((r, k) => was.set(k, JSON.stringify(r.data)));
+    const what = fn(d, h);
+    if (!what && !acts) { hist = h; settle(); return true; }
+    if (what !== 'data') {
+      try { await disk.kvSet(HKEY, h); } catch { mark.next = null; saveFailed(FULL); return false; }
+      hist = h; mark.next = acted; settle(); saveWorked(); return true;
+    }
+    const after = look(d), saved = H.put(d, { hist: h }); dirtyView = true;
+    if (await saved !== false) { hist = h; seen = after; mark.next = null; routineRef = H.get().routine; decided = null; saveWorked(); return true; }
+    // It didn't fit. Take it back out of memory too, except what you changed meanwhile, so the next save can't pass it on.
+    const cur = clone(H.get()), there = recsOf(cur);
+    new Set([...was.keys(), ...after.keys()]).forEach((k) => {
+      const l = there.get(k), a = after.get(k), b = was.get(k), p = split(k); if ((l ? sig(l.data) : undefined) !== a) return;
+      if (b !== undefined) applyRecord(cur, p.store, p.id, JSON.parse(b)); else if (p.store !== 'set') applyRecord(cur, p.store, p.id, null);
+    });
+    inMemory(cur); mark.next = null; saveFailed(FULL); return false;
+  }); },
+  /** Another account takes this phone over. The old copy is kept aside when there is room. */
+  swap: async (d, h) => {
+    await ready; try { localStorage.setItem(`${APP}:before-switch`, JSON.stringify(H.get())); } catch { /* no room */ }
+    return alone(async () => { const ok = await H.put(d, { hist: h }) !== false; dirtyView = true; if (ok) { hist = h; seen = look(H.get()); routineRef = H.get().routine; } return ok; });
+  },
+};
+
+/** h: { get() → {settings, routine, sessions, events, meta}, put(data, { hist, memory }) → false when it wasn't saved,
+ *  refresh() → true when it could redraw, exportBackup() } */
 export function init(h) {
   H = h;
   acct = createAccount(SUPABASE);
-  let raw = null; try { raw = JSON.parse(localStorage.getItem(MKEY) || 'null'); } catch { raw = null; }
-  if (heal(raw, H.get())) { try { localStorage.setItem(MKEY, JSON.stringify(raw)); } catch { /* private mode */ } }
-  let persistent = true; try { localStorage.setItem('__cbe__', '1'); localStorage.removeItem('__cbe__'); } catch { persistent = false; }
-  const store = {
-    demo: false, persistent,
-    get: () => H.get(),
-    set: (d) => { H.put(d); dirtyView = true; return true; },
-    subscribe: (f) => { subs.push(f); return () => { subs = subs.filter((x) => x !== f); }; },
-  };
-  sync = createSync({ app: APP, appVer: VERSION, acct, store, toRecords, apply: applyRecord, empty: () => ({ settings: H.get().settings, routine: null, sessions: [], events: [], meta: {} }) });
+  try { localStorage.setItem('__cbe__', '1'); localStorage.removeItem('__cbe__'); } catch (e) { working.persistent = !!e && e.name === 'QuotaExceededError'; }
+  ready = prepare().catch(() => { hist = freshHist(); });
+  sync = createSync({ app: APP, appVer: VERSION, acct, store: working, toRecords, apply: applyRecord, empty: () => ({ settings: H.get().settings, routine: null, sessions: [], events: [], meta: {} }) });
   sync.on((s) => { if (s.state === 'syncing') return; if (autoClose && s.state === 'ok' && dirtyView) { autoClose = false; document.querySelectorAll('.acct-sheet').forEach((x) => x.remove()); } paint(); });
-  sync.start();
+  ready.then(() => sync.start());
+  if (line) line.onmessage = () => catchUp().catch(() => {});
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') catchUp().catch(() => {}); });
+}
+/** A restored backup: say what it would do to the account before it does it. Sync waits for the answer. */
+let asking = null;
+function afterRestore() { return (asking = asking || askRestore().finally(() => { asking = null; })); }
+async function askRestore() {
+  await ready; const d = H.get(), now = recsOf(d);
+  if (d.routine === routineRef || !hist || !hist.linked || !now.size || decided) return;
+  let less = 0, other = 0; const s = (n) => `${n} record${n === 1 ? '' : 's'}`;
+  seen.forEach((v, k) => { if (!now.has(k)) less += 1; else if (sig(now.get(k).data) !== v) other += 1; });
+  if (!less && !other) { decided = 'keep'; return; }
+  const pick = await ask('Change your account to match this backup?',
+    `Compared with what you had, ${[less ? `${s(less)} ${less === 1 ? 'is' : 'are'} not in the backup` : '', other ? `${s(other)} ${other === 1 ? 'has' : 'have'} another value` : ''].filter(Boolean).join(' and ')}.`,
+    [['keep', 'Keep my account: what is missing comes back here', 'btn'], ['match', less ? `Match the backup: delete ${s(less)} on every device` : `Match the backup: change ${s(other)}`, 'btn danger ghost']]);
+  decided = pick || 'keep';
 }
 /** Something was saved here. Waits a moment so a burst of taps is one look. */
 export function changed(now) {
   if (!sync) return;
   clearTimeout(timer);
-  const go = () => subs.forEach((f) => f());
-  if (now) go(); else timer = setTimeout(go, 400);
+  const go = async () => { await working.tx(() => ''); shout(); subs.forEach((f) => f(null, 'local')); };
+  if (now) go().catch(() => {}); else timer = setTimeout(() => go().catch(() => {}), 400);
 }
 export function mount(el) { if (acct && el) mountAccount(el, acct, sync, opts()); }
 /** Sign in over any page. From setup it closes itself once your history is in; closing it by hand redraws what arrived. */
@@ -120,4 +234,4 @@ export function openSheet() {
 function paint() { if (dirtyView && H.refresh()) dirtyView = false; }
 export function signedIn() { return !!(acct && acct.state().signedIn); }
 /** Before erasing this device: cut the link first, so an empty phone can never empty the account. */
-export async function unlink() { if (!sync) return; sync.forget(); if (acct.state().signedIn) await acct.signOut(); sync.forget(); }
+export async function unlink() { if (!sync) return; await sync.forget(); if (acct.state().signedIn) await acct.signOut(); await sync.forget(); }

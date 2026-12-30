@@ -1,4 +1,4 @@
-// Comp Kit account card (v0.4): sign in with an email code, sync status, sign out.
+// Comp Kit account card (v1.0): sign in with an email code, sync status, sign out.
 // Uses kit classes only, so each app's theme.css styles it. Wording can be overridden per app (opts.words).
 import { toast } from './backup.js';
 
@@ -24,10 +24,13 @@ export function mountAccount(el, acct, sync, opts) {
   let step = 'email', email = '', busy = false, offerBackup = false;
 
   function statusLine(s) {
+    if (s.saveProblem) return 'Not synced: this device could not save your last change.';
     if (s.state === 'syncing') return 'Syncing…';
     if (s.state === 'offline') return 'Offline' + (s.waiting ? ' · ' + s.waiting + ' change' + (s.waiting === 1 ? '' : 's') + ' waiting' : '');
     if (s.state === 'error') return 'Sync problem: ' + s.error + ' (retrying)';
-    let t = 'Synced ' + ago(s.lastSyncAt);
+    if (s.state === 'held') return 'Sync is off on this device since you reset it. Sync now brings your account back.' + (s.waiting ? ' ' + s.waiting + ' new here.' : '');
+    if (s.state === 'blocked') return 'Not syncing: this is an older copy of the app.';
+    let t = (s.setAside || s.waiting ? 'Last sync ' : 'Synced ') + ago(s.lastSyncAt);
     if (s.waiting) t += ' · ' + s.waiting + ' change' + (s.waiting === 1 ? '' : 's') + ' waiting';
     if (s.setAside) t += ' · ' + s.setAside + ' item' + (s.setAside === 1 ? '' : 's') + " couldn't sync";
     return t;
@@ -49,7 +52,10 @@ export function mountAccount(el, acct, sync, opts) {
       el.innerHTML = '<p class="small">Signed in as <b>' + esc(st.email) + '</b></p>' +
         '<p class="small muted" data-k="status">' + esc(statusLine(s)) + '</p>' +
         '<div class="row wrap gap"><button class="btn" data-a="now">Sync now</button><button class="btn ghost" data-a="out">Sign out</button></div>' +
-        '<p class="small muted">' + esc(W.homeScreen) + '</p>';
+        '<p class="small muted" data-k="gone"></p>' +
+        '<p class="small muted">' + esc(W.homeScreen) + (sync.version ? ' Version ' + esc(sync.version) + '.' : '') + '</p>' +
+        (opts.store && opts.store.swap && sync.clearAccount ? '<p class="small muted"><a href="#" data-a="clear">Delete this app\'s data from my account</a></p>' : '');
+      paintGone(s);
       return;
     }
     if (step === 'code') {
@@ -65,6 +71,12 @@ export function mountAccount(el, acct, sync, opts) {
       '<form class="row wrap gap" data-f="email"><label class="small">Email <input data-k="email" type="email" autocomplete="email" value="' + esc(email) + '" required style="min-width:14rem"></label>' +
       '<button class="btn" type="submit"' + (busy ? ' disabled' : '') + '>Send code</button></form>' +
       '<p class="small muted" data-k="err"></p>';
+  }
+  // Removed lately: what another device (or an import) took off this one. Quiet, unless an older app version did it.
+  function paintGone(s) {
+    const g = el.querySelector('[data-k=gone]'); if (!g || !sync.removed) return;
+    const l = sync.removed(), text = l.length + '|' + s.oldDeletes; if (g.dataset.t === text) return; g.dataset.t = text;
+    g.innerHTML = !l.length ? '' : (s.oldDeletes ? '<b>An older version of this app on another device removed ' + s.oldDeletes + ' item' + (s.oldDeletes === 1 ? '' : 's') + '.</b> Update it there too. ' : 'Removed or replaced here in the last 30 days: ' + l.length + '. ') + '<a href="#" data-a="restore">Put back what is missing</a> · <a href="#" data-a="kept">Save these copies as a file</a>';
   }
   function err(m) { const e = el.querySelector('[data-k=err]'); if (e) e.textContent = m; else toast(m, true); }
 
@@ -93,6 +105,20 @@ export function mountAccount(el, acct, sync, opts) {
     if (act === 'back') { step = 'email'; render(); }
     else if (act === 'backup') { e.preventDefault(); if (opts.store) opts.store.download(); }
     else if (act === 'now') { sync.run('manual'); }
+    else if (act === 'restore') { e.preventDefault(); sync.restore().then(function (n) { toast(n ? n + ' item' + (n === 1 ? '' : 's') + ' put back' : 'Nothing was missing. Older values are in the file next to this link.'); render(); }, function (x) { toast(x.message, true); }); }
+    else if (act === 'kept') {
+      e.preventDefault(); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(sync.removed(), null, 2)], { type: 'application/json' })); a.download = 'removed-lately.json';
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+    }
+    else if (act === 'clear') {
+      e.preventDefault();
+      sync.accountSize().then(function (n) {
+        if (!confirm('Delete all ' + n + ' items this app has in your account? They go from your account and from EVERY device that is signed in. This is not the same as Reset. A backup downloads first.')) return;
+        if (opts.store) opts.store.download();
+        if (!confirm('Last check: delete ' + n + ' items from your account and every device?')) return;
+        return sync.clearAccount().then(function () { toast('Your account is empty for this app'); });
+      }).catch(function (x) { toast(x.message, true); });
+    }
     else if (act === 'out') {
       if (!confirm('Sign out on this device? Your data stays here and in your account.')) return;
       acct.signOut().then(render);
@@ -118,6 +144,7 @@ export function mountAccount(el, acct, sync, opts) {
     if (m !== mode) { mode = m; render(); return; }       // never re-render while you type an email or code
     const line = el.querySelector('[data-k=status]');
     if (line) line.textContent = statusLine(s);
+    paintGone(s);
   });
   iv = setInterval(function () { if (gone()) return; const line = el.querySelector('[data-k=status]'); if (line) line.textContent = statusLine(sync.status()); }, 30000);
   mode = modeOf(sync.status());
@@ -156,10 +183,10 @@ export function mountSyncChip(el, acct, sync, opts) {
     if (!sync.enabled || !acct.configured) { c.hidden = true; return; }
     c.hidden = false;
     const st = acct.state();
-    const t = !st.signedIn ? 'sign in' : s.state === 'syncing' ? 'syncing' : s.state === 'offline' ? 'offline' + (s.waiting ? ' · ' + s.waiting : '')
-      : s.state === 'error' ? 'sync problem' : s.state === 'other-account' ? 'choose account' : s.waiting ? s.waiting + ' waiting' : 'synced';
+    const t = !st.signedIn ? 'sign in' : s.saveProblem ? 'not saved' : s.state === 'held' ? 'sync off' : s.state === 'blocked' ? 'old version' : s.state === 'syncing' ? 'syncing' : s.state === 'offline' ? 'offline' + (s.waiting ? ' · ' + s.waiting : '')
+      : s.state === 'error' ? 'sync problem' : s.state === 'other-account' ? 'choose account' : s.waiting ? s.waiting + ' waiting' : s.setAside ? s.setAside + ' not synced' : s.state === 'ok' ? 'synced' : 'not synced yet';
     c.textContent = t;
-    c.dataset.sync = !st.signedIn ? 'out' : s.state;
+    c.dataset.sync = !st.signedIn ? 'out' : s.saveProblem || s.setAside ? 'error' : s.state;
     if (!c.dataset.tap) {
       c.dataset.tap = '1'; c.classList.add('chip-tap'); c.setAttribute('role', 'button'); c.tabIndex = 0;
       const open = function (e) { e.preventDefault(); e.stopPropagation(); openAccountSheet(acct, sync, opts); };

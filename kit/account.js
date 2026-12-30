@@ -1,4 +1,4 @@
-// Comp Kit account (v0.4): one sign-in for every slate app on this origin.
+// Comp Kit account (v1.0): one sign-in for every slate app on this origin.
 // Supabase Auth over plain fetch (no SDK, no CDN), 6-digit email code, sign-ups off.
 //
 // - The session lives in localStorage `comp-acct` on thecomp-card-admin.github.io, so one sign-in in a
@@ -144,16 +144,26 @@ export function createAccount(rawCfg) {
       return refreshing;
     },
     // REST call with the signed-in user's token. One retry after a 401 with a forced refresh.
+    // Error kinds: 'refused' = the server looked at this data and said no (only then is a record set aside);
+    // 'server' = try again later (busy, down, too many requests, an answer that can't be read); 'offline'; 'signed-out'.
+    // opts.uid: the account this call is for. If someone else is signed in by now, nothing is sent.
     rest: async function (method, path, body, opts) {
       opts = opts || {};
       for (let attempt = 0; attempt < 2; attempt++) {
-        const tok = await acct.token(attempt > 0);
+        const tok = await acct.token(attempt > 0), now = session();
+        if (opts.uid && (!now || now.user.id !== opts.uid)) throw new AcctError(now ? 'other-account' : 'signed-out', 'Signed in with another account', 0);
         const r = await fetchT(cfg.url + '/rest/v1/' + path, {
           method: method, headers: headers(tok), body: body == null ? undefined : JSON.stringify(body), keepalive: !!opts.keepalive
         }, opts.timeout || 30000);
         if (r.status === 401 && attempt === 0) continue;
-        let j = null; try { j = await r.json(); } catch (e) {}
-        if (!r.ok) throw new AcctError(r.status === 401 ? 'signed-out' : r.status >= 500 ? 'server' : 'refused', errText(j) || ('HTTP ' + r.status), r.status);
+        let j = null, unread = false; try { j = await r.json(); } catch (e) { unread = true; }
+        if (!r.ok) {
+          const data = [400, 409, 413, 422].indexOf(r.status) >= 0;
+          const err = new AcctError(r.status === 401 ? 'signed-out' : data ? 'refused' : 'server', r.status === 429 ? 'The server is busy' : errText(j) || ('HTTP ' + r.status), r.status);
+          const wait = Number(r.headers && r.headers.get && r.headers.get('Retry-After')); if (wait > 0) err.wait = wait * 1000;
+          throw err;
+        }
+        if (unread && r.status !== 204) throw new AcctError('server', 'The server\'s answer was cut off', r.status);
         return j;
       }
     },

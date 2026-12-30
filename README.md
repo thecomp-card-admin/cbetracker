@@ -66,9 +66,10 @@ Nothing else goes to the hub: no bodyweight, notes, effort answers, or context t
 `cloud.js` syncs through the shared Comp Kit files in `kit/` (copies, don't edit them here) to the same Supabase project as the other apps. No server changes were needed: rows are app `cbe` in `slate_records`, readable only by the signed-in owner.
 
 - Sent: sessions, lifts, day order, events, settings, season flags. Never sent: the desk hub URL and key, an unfinished session, device flags
-- Deletes come only from something you delete in the app. Records missing on launch count as lost and are fetched again
-- Erase signs out first, so the account keeps its copy. Importing a backup while signed in changes the account to match
+- Deletes come only from something you delete in the app. Records that are only missing (another tab's newer save, cleared storage, an old backup) count as lost and are fetched again
+- Erase signs out first, so the account keeps its copy. Importing a backup while signed in asks first, with the count: keep the account, or make it match
 - `cloud.js` is loaded after boot. If it is missing or broken the app runs without it
 - Tests: `node tests-cloud.js`; end to end against real Postgres: `KIT=../guess-the-comp CHROME=/usr/bin/google-chrome node tools/e2e/cloud.cjs`
 - Before v2.4.0: branch `backup/v2.3.0`
 - v2.4.1 (29 Dec 2026): the signed-in card counts the sessions it holds. Before, it said "your account now holds your full history" on an empty account
+- v2.5.0 (30 Dec 2026): Comp Kit 1.0 core. The sync history moved from localStorage into IndexedDB next to the data, so both are saved or neither. A second tab can no longer delete a session another tab saved. `cloudPut` tells the sync when the phone couldn't save. Test: `KIT=../guess-the-comp CHROME=/usr/bin/google-chrome node tools/e2e/core.cjs [older version's folder]`. Undo: branch `backup/before-sync-core`
