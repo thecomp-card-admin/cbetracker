@@ -25,4 +25,9 @@ test('heal: records lost from the phone are asked for again, never sent as delet
 test('heal: a wiped phone forgets everything it synced', () => { const m = { cursor: 'T', recs: { 'session/a': { u: 1, h: 'h' }, 'set/days': { u: 1, h: 'h' } } }; eq(K.heal(m, { settings: {}, routine: defaultRoutine(), sessions: [], events: [], meta: {} }), 2); eq(m.recs, {}); });
 test('the account card never claims a history that is not there', () => { ok(/No lifts/.test(K.accountNote({ sessions: [] })) && /only copy/.test(K.accountNote(null))); ok(/^2 sessions here/.test(K.accountNote(db()))); ok(/^1 session here/.test(K.accountNote({ sessions: [S('a', '2026-12-01')] }))); });
 test('a long session fits the 16 KB row', () => { const s = S('big', '2026-12-01'); s.note = 'n'.repeat(500); const sets = (k) => Array.from({ length: k }, () => ({ w: 122.5, r: 12, done: true })); s.lifts = Array.from({ length: 12 }, (_, i) => ({ liftId: `lift-number-${i}`, name: 'Incline Dumbbell Press', status: 'done', held: false, target: sets(4), prescribed: { kind: 'reps', text: 'x'.repeat(60) }, work: sets(4), ramp: sets(3), drop: sets(1) })); ok(JSON.stringify(s).length < 12000, JSON.stringify(s).length); });
+test('season lengths travel with the account; meta from a version before 2.6 leaves them alone', () => {
+  const d = db(); d.meta.seasons = [{ start: '2026-10-01', weeks: 8 }]; const m = K.toRecords(d).find((r) => r.id === 'meta').data; eq(m.seasons, d.meta.seasons);
+  const e = db(); e.meta.seasons = [{ start: '2026-10-01', weeks: 4 }]; K.applyRecord(e, 'set', 'meta', m); eq(e.meta.seasons[0].weeks, 8);
+  const old = deep(m); delete old.seasons; K.applyRecord(e, 'set', 'meta', old); eq(e.meta.seasons[0].weeks, 8);
+});
 console.log(`\n${n}/${n + bad} passed`); process.exit(bad ? 1 : 0);

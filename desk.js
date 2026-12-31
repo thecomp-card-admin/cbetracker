@@ -22,6 +22,7 @@ const deps = {
   fetch: (...a) => globalThis.fetch(...a),
   kvGet: null,           // async (key) => value
   kvSet: null,           // async (key, value) => void
+  kvUpdate: null,        // async (key, fn) => value: read, change and save with nothing in between (two tabs)
   now: () => Date.now(),
 };
 let st = { lastKey: null, lastKeyAt: 0, lastTry: null, outbox: [] }; // lastTry: { at, ok, code } — no URL, no key
@@ -39,7 +40,7 @@ export function init(opts = {}) {
 
 /** Test helper: forget in-memory state. */
 export function _reset() {
-  clearTimeout(timer); timer = null; latest = null; busy = false; loaded = null;
+  clearTimeout(timer); timer = null; latest = null; busy = false; loaded = null; flushing = null; flushAgain = false;
   st = { lastKey: null, lastKeyAt: 0, lastTry: null, outbox: [] };
 }
 
@@ -57,7 +58,18 @@ async function load() {
   return loaded;
 }
 async function save() {
+  try {
+    if (deps.kvUpdate) { await deps.kvUpdate(KV_KEY, (v) => ({ ...(v || {}), lastKey: st.lastKey, lastKeyAt: st.lastKeyAt, lastTry: st.lastTry, outbox: (v && v.outbox) || [] })); return; }
+  } catch { return; }
   try { if (deps.kvSet) await deps.kvSet(KV_KEY, { lastKey: st.lastKey, lastKeyAt: st.lastKeyAt, lastTry: st.lastTry, outbox: st.outbox }); } catch { /* ignore */ }
+}
+
+/** Change the list of unsent events. On what is saved now, so an event another tab or a slow send added stays. */
+async function outbox(fn) {
+  try {
+    if (deps.kvUpdate) { const v = await deps.kvUpdate(KV_KEY, (x) => ({ lastKey: st.lastKey, lastKeyAt: st.lastKeyAt, lastTry: st.lastTry, ...(x || {}), outbox: fn((x && Array.isArray(x.outbox) && x.outbox) || []) })); st.outbox = v.outbox; return; }
+  } catch { /* not saved: at least keep it while the app is open */ }
+  st.outbox = fn(st.outbox); await save();
 }
 
 // ---------------------------------------------------------------- config
@@ -266,11 +278,22 @@ export async function sendSessionEvent(db, A, session) {
     const ev = buildEvent(session, A);
     if (!ev) return;
     await load();
-    st.outbox = st.outbox.filter((e) => e.sessionId !== ev.sessionId);
-    st.outbox.push(ev);
-    if (st.outbox.length > OUTBOX_MAX) st.outbox = st.outbox.slice(-OUTBOX_MAX);
-    await save();
+    await outbox((l) => [...l.filter((e) => e && e.sessionId !== ev.sessionId), ev].slice(-OUTBOX_MAX));
     await flushOutboxWith(cfg);
+  } catch { /* ignore */ }
+}
+
+/** A deleted session: what wasn't sent yet is never sent. Never throws. */
+export async function dropEvent(sessionId) {
+  try { await load(); await outbox((l) => l.filter((e) => e && e.sessionId !== sessionId)); } catch { /* ignore */ }
+}
+
+/** An edited session whose event still waits: it goes out with the new counts. Never throws. */
+export async function refreshEvent(db, A, session) {
+  try {
+    await load();
+    const ev = buildEvent(session, A);
+    await outbox((l) => l.map((e) => (e && ev && e.sessionId === ev.sessionId ? ev : e)));
   } catch { /* ignore */ }
 }
 
@@ -284,23 +307,26 @@ export async function flushOutbox(db) {
   } catch { /* ignore */ }
 }
 
-async function flushOutboxWith(cfg) {
+let flushing = null, flushAgain = false;
+function flushOutboxWith(cfg) {
+  if (flushing) { flushAgain = true; return flushing; }
+  flushing = (async () => { do { flushAgain = false; await flushOnce(cfg); } while (flushAgain); })().finally(() => { flushing = null; });
+  return flushing;
+}
+async function flushOnce(cfg) {
+  await outbox((l) => l);                                // what is waiting now, from every tab
   if (!st.outbox.length) return;
   const today = new Date(deps.now());
   const cutoff = L.addDays(`${today.getFullYear()}-${pad2(today.getMonth() + 1)}-${pad2(today.getDate())}`, -OUTBOX_DAYS);
-  const keep = [];
-  for (const ev of st.outbox) {
-    if (!ev || ev.date < cutoff) continue;
-    const r = await post(cfg, 'cbe_event', JSON.stringify(ev));
+  for (const ev of st.outbox.slice()) {
+    const text = JSON.stringify(ev), done = () => outbox((l) => l.filter((e) => JSON.stringify(e) !== text)); // only what was sent: one changed or added meanwhile stays
+    if (!ev || ev.date < cutoff) { await done(); continue; }
+    if (!st.outbox.some((e) => JSON.stringify(e) === text)) continue; // deleted or changed meanwhile
+    const r = await post(cfg, 'cbe_event', text);
     note(r);
-    if (r.ok || r.code === 400) continue; // sent (or a payload the hub will never take)
-    keep.push(ev);
-    if (r.code === 0 || r.code === 404) { // offline / wrong URL or key: stop for now, keep the rest
-      keep.push(...st.outbox.slice(st.outbox.indexOf(ev) + 1));
-      break;
-    }
+    if (r.ok || r.code === 400) { await done(); continue; } // sent (or a payload the hub will never take)
+    if (r.code === 0 || r.code === 404) break; // offline / wrong URL or key: stop for now, keep the rest
   }
-  st.outbox = keep;
   await save();
 }
 
@@ -308,6 +334,7 @@ async function flushOutboxWith(cfg) {
 export async function status(settings) {
   try {
     await load();
+    if (deps.kvUpdate && deps.kvGet) { const v = await deps.kvGet(KV_KEY); if (v && Array.isArray(v.outbox)) st.outbox = v.outbox; }
     return { on: !!hubConfig(settings), lastTry: st.lastTry, pending: st.outbox.length };
   } catch { return { on: false, lastTry: null, pending: 0 }; }
 }

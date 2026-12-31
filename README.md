@@ -20,18 +20,20 @@ The app is plain HTML, CSS, and JavaScript with no build step, framework, or CDN
 | `career.js` | Career: rank, badges, career line, signature lift. Pure functions, built from `logic.js` output. |
 | `routine.js` | Starter splits (body-part, upper/lower, push/pull/legs, full body, blank): lifts, sets, rep ranges, increments, no weights |
 | `fonts/` | Barlow Condensed (SIL OFL), self-hosted |
-| `store.js` | IndexedDB storage |
+| `store.js` | IndexedDB storage. Every save reads what is stored and merges, in one transaction |
+| `merge3.js` | Puts two tabs' (or a form's and a sync's) changes together |
+| `backup.js` | Checks a backup file and counts what a restore would delete |
 | `desk.js` | Optional desk-hub link (off by default; see below) |
 | `sw.js`, `manifest.webmanifest`, `*.png` | Offline cache, install metadata, and icons |
 | `tests.js`, `tests.html` | Rule tests |
-| `tests-desk.js` | Desk-hub transport tests (Node only) |
+| `tests-desk.js`, `tests-cloud.js`, `tests-save.js` | Desk hub, account, and saving and backup tests (Node only) |
 
 ## Tests
 
 Nothing needs to be installed.
 
 - **In a browser:** open `tests.html` on the deployed site. The app links to it from **Settings → About → Run self-tests**, and it works offline.
-- **With Node 18+:** run `node tests.js` and `node tests-desk.js` (or `npm test`).
+- **With Node 18+:** run `npm test`.
 
 ## Deploy (GitHub Pages)
 
@@ -73,3 +75,12 @@ Nothing else goes to the hub: no bodyweight, notes, effort answers, or context t
 - Before v2.4.0: branch `backup/v2.3.0`
 - v2.4.1 (29 Dec 2026): the signed-in card counts the sessions it holds. Before, it said "your account now holds your full history" on an empty account
 - v2.5.0 (30 Dec 2026): Comp Kit 1.0 core. The sync history moved from localStorage into IndexedDB next to the data, so both are saved or neither. A second tab can no longer delete a session another tab saved. `cloudPut` tells the sync when the phone couldn't save. Test: `KIT=../guess-the-comp CHROME=/usr/bin/google-chrome node tools/e2e/core.cjs [older version's folder]`. Undo: branch `backup/before-sync-core`
+- v2.6.0 (30 Dec 2026): CBE's own faults. One check for each in `tools/e2e/faults.cjs`: `KIT=../guess-the-comp CHROME=/usr/bin/google-chrome node tools/e2e/faults.cjs [folder of the version to test]`. Undo: branch `backup/v2.5.0`
+
+## Rules that changed in v2.6.0
+
+- A target you hit is your new best, also when the heavier weight scores a little lower. Before, that target came back forever. A miss, a held lift and a session marked not clean still change nothing.
+- An old target at a weight your stack doesn't have counts at the real weight below it, so it no longer causes misses.
+- The two-week review covers 14 days, today included (it was 15).
+- Season lengths are part of your account, so every device counts the same seasons.
+- A bodyweight lift on a day with no bodyweight saved is scored with the last one known. With none at all it gets no season verdict.

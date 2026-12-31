@@ -4,6 +4,8 @@ import * as L from './logic.js';
 import { defaultRoutine, makeLift, TEMPLATES, routineFromTemplate, liftIdFor } from './routine.js';
 import * as C from './career.js';
 import * as store from './store.js';
+import { draftDone, equal, merge3, mergeDraft, patch, rebase } from './merge3.js';
+import { checkBackup, wouldGo } from './backup.js';
 
 // Optional desk-hub link (desk.js). Loaded dynamically so a missing or broken desk.js can never stop the app booting.
 let desk = null;
@@ -13,7 +15,7 @@ function deskCall(fn, ...args) {
 }
 import('./desk.js').then((m) => {
   desk = m;
-  deskCall('init', { kvGet: store.kvGet, kvSet: store.kvSet });
+  deskCall('init', { kvGet: store.kvGet, kvSet: store.kvSet, kvUpdate: store.kvUpdate });
   if (db.meta && db.meta.setupDone && A) { deskCall('publishHub', db, A); deskCall('flushOutbox', db); }
 }).catch(() => { desk = null; });
 
@@ -21,11 +23,15 @@ import('./desk.js').then((m) => {
 let cloud = null;
 function cloudCall(fn, ...args) { try { return cloud && typeof cloud[fn] === 'function' ? cloud[fn](...args) : undefined; } catch { return undefined; } }
 const signedIn = () => !!cloudCall('signedIn');
+/** Not set up here yet: the lifts in memory are the app's starter plan, not yours. The account's plan replaces them
+ *  instead of being mixed with them. */
+let planCame = false;
+const starter = () => !planCame && !(db.meta && db.meta.setupDone);
 async function startCloud() {
   try {
     const m = await import('./cloud.js');
     m.init({
-      get: () => ({ settings: db.settings, routine: db.routine, sessions: db.sessions, events: db.events, meta: db.meta }),
+      get: () => ({ settings: db.settings, routine: starter() ? { days: [], lifts: {} } : db.routine, sessions: db.sessions, events: db.events, meta: db.meta }),
       put: cloudPut, refresh: cloudRefresh, exportBackup: () => exportBackup(),
     });
     cloud = m;
@@ -34,22 +40,34 @@ async function startCloud() {
 }
 /** The account sent something newer: into memory now, onto the phone right after, with the sync's own history in the same
  *  transaction (hist). Returns false when the phone couldn't save it, so the sync knows. The draft and hub link are left alone. */
-async function cloudPut(d, { hist, memory } = {}) {
-  const had = new Set(db.sessions.map((s) => s.id)), now = new Set(d.sessions.map((s) => s.id)), was = !!(db.meta && db.meta.setupDone);
-  db.settings = d.settings || {}; db.routine = d.routine && d.routine.days && d.routine.days.length ? d.routine : defaultRoutine(); db.events = d.events || []; db.sessions = d.sessions || [];
+async function cloudPut(d, { hist, memory, disk } = {}) {
+  const before = new Map(db.sessions.map((s) => [s.id, s])), now = new Set(d.sessions.map((s) => s.id)), was = !!(db.meta && db.meta.setupDone);
+  const some = (r) => !!r && ((r.days && r.days.length > 0) || Object.keys(r.lifts || {}).length > 0);
+  if (some(d.routine)) planCame = true;
+  db.settings = d.settings || {}; db.routine = some(d.routine) ? d.routine : defaultRoutine(); db.events = d.events || []; db.sessions = d.sessions || [];
   db.meta = d.meta || {}; db.meta.focus = db.meta.focus || {}; db.meta.seasons = db.meta.seasons || []; db.meta.seasonsSeen = db.meta.seasonsSeen || [];
   sortSessions();
   if (!was && db.meta.setupDone) { ui.setup = null; db.meta.setupDraft = null; ui.tab = 'today'; }
-  if (memory) return true;
-  try {
-    await store.mergeIn({ sessions: db.sessions, gone: [...had].filter((id) => !now.has(id)), kv: { settings: db.settings, routine: db.routine, events: db.events, meta: db.meta, cloudSync: hist } });
-    return true;
-  } catch (err) { toast(`Couldn't save: ${err.message || err}`); return false; }
+  if (memory) { if (disk) SHARED.forEach((k) => { if (disk[k]) known[k] = rebase(known[k], db[k], disk[k]); }); return true; }
+  // Only what this changed is written, on top of what is saved now: another tab's save from a moment ago stays.
+  const put = db.sessions.filter((s) => !equal(before.get(s.id), s)).map((s) => ({ base: before.get(s.id), mine: deep(s) })), gone = [...before.values()].filter((s) => !now.has(s.id));
+  const sent = Object.fromEntries(SHARED.map((k) => [k, deep(db[k])]));
+  return inLine(async () => {
+    try {
+      const got = await store.mergeIn({ sessions: put, gone, kv: Object.fromEntries(SHARED.map((k) => [k, { base: known[k], mine: sent[k] }])), hist });
+      SHARED.forEach((k) => { if (got.kv[k]) tookBack(k, sent[k], got.kv[k]); });
+      got.sessions.forEach((s, i) => { if (!equal(s, put[i].mine)) { keepSession(s); redrawSoon(); } });
+      saveOk(SHARED);
+      return true;
+    } catch (err) { saveBad('sync', err); return false; }
+  });
 }
+/** A sheet, a form or a question is open: nothing may redraw or reload the page. */
+const handsFull = () => !!(ui.sheet || ui.form || ui.fin || ui.edit || document.querySelector('.acct-sheet') || !$('#confirm').hidden);
 /** Redraw after a sync, but never under your fingers: not mid-typing, not over an open sheet or form. */
 function cloudRefresh() {
   const a = document.activeElement;
-  if (ui.sheet || ui.form || ui.fin || document.querySelector('.acct-sheet') || !$('#confirm').hidden || (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName))) return false;
+  if (handsFull() || (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName))) return false;
   recompute(); if (ui.tab !== 'settings') render(); return true;
 }
 
@@ -106,6 +124,8 @@ const lift = (id) => db.routine.lifts[id];
 const dayById = (id) => db.routine.days.find((d) => d.id === id);
 const rotation = () => db.routine.days.map((d) => d.id);
 const bwNow = () => (ok(num(db.settings.bodyweight)) ? num(db.settings.bodyweight) : null);
+/** Bodyweight to score today's bodyweight lifts with: yours now, else the last one known. */
+const bwScore = () => A.bwFor(todayStr(), bwNow());
 const seasonIdx = () => (A && A.currentSeason >= 0 ? A.currentSeason : 0);
 const focusNow = () => L.focusFor(db.meta, seasonIdx());
 const sortSessions = () => db.sessions.sort((a, b) => L.byTime({ date: a.date, ts: a.finishedAt }, { date: b.date, ts: b.finishedAt }));
@@ -122,6 +142,8 @@ function activeLiftIds() {
   db.routine.days.forEach((d) => d.liftIds.forEach((id) => { if (lift(id) && !lift(id).archived) seen.add(id); }));
   return [...seen];
 }
+/** Lifts you still have that are on no training day. */
+function looseLiftIds() { const on = new Set(activeLiftIds()); return Object.values(db.routine.lifts).filter((l) => !l.archived && !on.has(l.id)).map((l) => l.id); }
 function orderedLiftIds(ids) {
   const focus = focusNow();
   const order = activeLiftIds();
@@ -151,10 +173,61 @@ const topHeaviest = (events) => events.filter((e) => e.type === 'heaviest').sort
 const reduceMotion = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
 
 // ================================================================ persistence
+const SHARED = ['settings', 'routine', 'events', 'meta'];
+const known = { settings: null, routine: null, events: null, meta: null, draft: null }; // what this tab last knew was saved
+let line = Promise.resolve();
+/** This tab's saves, one after the other, so a slow one never lands on top of a newer one. */
+function inLine(f) { const p = line.then(f, f); line = p.catch(() => {}); return p; }
+/** What is saved now holds another tab's change too: take that part into memory, keep what you changed meanwhile. */
+function tookBack(key, sent, got) {
+  known[key] = got ? deep(got) : null;
+  if (equal(sent, got)) return;
+  const next = key === 'draft' ? mergeDraft(sent, db.draft, got) : merge3(sent, db[key], got);
+  db[key] = db[key] && next ? patch(db[key], deep(next)) : next && deep(next);
+  redrawSoon();
+}
+let redrawTimer = null, redrawLater = false; // later: when the open sheet or form is closed
+function redrawSoon() { clearTimeout(redrawTimer); redrawTimer = setTimeout(() => { redrawLater = !!A && !cloudRefresh(); }, 0); }
+/** Saves one part. true = it is on this device. false = it isn't, and a red bar says so until it is. */
 async function saveKV(key) {
-  try { await store.kvSet(key, db[key] === undefined ? null : db[key]); }
-  catch (err) { toast(`Couldn't save: ${err.message || err}`); }
+  const okay = await inLine(async () => {
+    const sent = db[key] ? deep(db[key]) : null;
+    try { tookBack(key, sent, await store.saveShared(key, known[key], sent)); saveOk([key]); return true; }
+    catch (err) { saveBad(key, err); return false; }
+  });
   if (key !== 'draft') cloudCall('changed');
+  return okay;
+}
+// What didn't fit stays in memory and is tried again with the next save and when you come back to the app.
+const unsaved = new Set();
+let failedAt = 0;
+const NOT_SAVED = 'NOT SAVED. This phone could not store your last change, so it is gone if you close the app. Free up some storage.';
+function saveBad(key, err) { unsaved.add(key); failedAt = Date.now(); console.warn('[cbe] not saved:', key, err && err.message); notSavedBar(); }
+function saveOk(keys) {
+  if (!unsaved.size) return;
+  keys.forEach((k) => unsaved.delete(k)); unsaved.delete('sync');
+  notSavedBar();
+  if (unsaved.size) setTimeout(retrySaves, 0);
+}
+function retrySaves() { [...unsaved].filter((k) => k in known).forEach((k) => saveKV(k)); }
+function notSavedBar() {
+  let b = document.getElementById('not-saved');
+  if (!unsaved.size) { if (b) b.remove(); return; }
+  if (b) return;
+  b = document.createElement('div'); b.id = 'not-saved'; b.setAttribute('role', 'alert'); b.textContent = NOT_SAVED;
+  b.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:9999;background:#8c1010;color:#fff;font:600 15px/1.35 system-ui,sans-serif;padding:calc(10px + env(safe-area-inset-top)) 14px 10px;text-align:center';
+  document.body.prepend(b);
+}
+/** Put a saved session into memory: in place of its older copy, or as a new one. */
+function keepSession(s) { const i = db.sessions.findIndex((x) => x.id === s.id); if (i >= 0) db.sessions[i] = s; else db.sessions.push(s); sortSessions(); }
+/** The unfinished workout as another tab left it. */
+async function pullDraft() {
+  const disk = (await store.kvGet('draft')) || null;
+  if (equal(disk, known.draft)) return;
+  const next = mergeDraft(known.draft, db.draft, disk);
+  known.draft = disk && deep(disk);
+  if (equal(next, db.draft)) return;
+  db.draft = next && deep(next); redrawSoon();
 }
 let draftTimer = null;
 function saveDraftSoon() { clearTimeout(draftTimer); draftTimer = setTimeout(() => saveKV('draft'), 300); }
@@ -162,8 +235,16 @@ function saveDraftNow() { clearTimeout(draftTimer); return saveKV('draft'); }
 let setupTimer = null;
 function saveSetupSoon() { clearTimeout(setupTimer); setupTimer = setTimeout(() => { db.meta.setupDraft = ui.setup; saveKV('meta'); }, 400); }
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') { if (db.draft) saveDraftNow(); deskCall('flushNow'); }
+  if (document.visibilityState === 'hidden') { if (db.draft) saveDraftNow(); deskCall('flushNow'); return; }
+  if (!A) return;
+  retrySaves();
+  pullDraft().catch(() => {});
+  newDay();
 });
+/** The page was left open past midnight: an untouched workout moves on to today. */
+function newDay() { if (paintedOn && paintedOn !== todayStr()) cloudRefresh(); }
+setInterval(() => { if (document.visibilityState === 'visible') newDay(); }, 60000);
+let paintedOn = '';
 
 let CAREER = null;
 /** Career summary (rank, badges, career line), computed once per recompute. */
@@ -179,6 +260,8 @@ function recompute() {
 // ================================================================ toast + sheet + confirm
 let toastTimer = null;
 function toast(msg, opts = {}) {
+  // Right after a save that failed, "Saved" would be untrue. Messages about something else pass { plain: true }.
+  if (!opts.plain && failedAt && Date.now() - failedAt < 1500) { msg = 'Not saved. This phone could not store that change.'; opts = { ms: 6000 }; }
   const el = $('#toast');
   el.className = `toast${opts.gold ? ' gold' : ''}`;
   el.innerHTML = `<span class="grow">${esc(msg)}</span>${opts.action ? `<button class="btn sm" id="toast-act">${esc(opts.action)}</button>` : ''}`;
@@ -225,8 +308,9 @@ function closeSheet() {
   const el = $('#sheet');
   el.hidden = true;
   el.innerHTML = '';
-  ui.sheet = null;
+  ui.sheet = null; ui.edit = null; ui.fin = null; // Cancel means cancel: nothing half-done is kept for next time
   document.body.style.overflow = '';
+  setTimeout(lateUpdate, 0);
   refocusSel = sheetReturn; sheetReturn = null;
   setTimeout(refocus, 0); // after any redraw that follows the close
 }
@@ -261,6 +345,7 @@ function render() {
     return;
   }
   main.className = 'wrap';
+  paintedOn = todayStr();
   $('#nav').hidden = false;
   renderNav();
   let html = '';
@@ -276,6 +361,7 @@ function render() {
   const acc = document.getElementById('account'); if (acc) cloudCall('mount', acc);
   bindCharts(main);
   refocus();
+  setTimeout(lateUpdate, 0);
 }
 const ICONS = {
   today: '<path d="M6.5 7v10M3.5 9.5v5M17.5 7v10M20.5 9.5v5M6.5 12h11"/>',
@@ -423,6 +509,8 @@ function showSetupErrors(errs) {
 async function finishSetup() {
   const s = ui.setup;
   const bw = num(s.bw);
+  const bare = setupLiftIds().find((id) => lift(id).bodyweight && !(num((s.v[id] || {}).w) > 0));
+  if (bare && !(bw > 0)) { toast(`Enter your bodyweight: ${liftName(bare)} has no other weight to score.`); const el = $('#su-bw'); if (el) el.focus(); return; }
   const today = todayStr();
   for (const lf of Object.values(db.routine.lifts)) {
     const v = s.v[lf.id];
@@ -454,8 +542,8 @@ async function finishSetup() {
 
 // ================================================================ TODAY
 function newDraft(dayId) {
-  const d = { id: uid(), dayId, date: todayStr(), startedAt: Date.now(), lifts: {} };
   const day = dayById(dayId);
+  const d = { id: uid(), dayId, dayName: day ? day.name : '', date: todayStr(), startedAt: Date.now(), lifts: {} };
   (day ? day.liftIds : []).forEach((id) => { const dl = draftLift(id); if (dl) d.lifts[id] = dl; });
   return d;
 }
@@ -477,12 +565,27 @@ function draftLift(id) {
   };
 }
 const workDone = (dl) => dl.work.some((s) => s.done);
-const draftHasDone = () => !!db.draft && Object.values(db.draft.lifts).some((dl) => dl.work.some((s) => s.done) || dl.ramp.some((s) => s.done));
+const liftStarted = (dl) => ['work', 'ramp', 'drop'].some((k) => dl[k].some((s) => s.done));
+const draftHasDone = () => draftDone(db.draft);
+/** The day being trained. It can be gone from the plan by now: what is ticked stays, under the day's old name. */
+const draftDay = () => dayById(db.draft.dayId) || { id: db.draft.dayId, name: db.draft.dayName || 'Workout', liftIds: Object.keys(db.draft.lifts) };
+/** Today's lifts: the day's, plus one that left the day but already has a set done. */
+function draftIds() {
+  const d = db.draft, ids = draftDay().liftIds.filter((id) => d.lifts[id]);
+  return [...ids, ...Object.keys(d.lifts).filter((id) => !ids.includes(id) && liftStarted(d.lifts[id]))];
+}
+const doneSets = (lifts) => JSON.stringify(lifts.map(([id, l]) => [id, ['work', 'ramp', 'drop'].map((k) => (l[k] || []).filter((s) => s.done).map((s) => [num(s.w), num(s.r)]))]).filter((x) => x[1].some((y) => y.length)).sort((a, b) => (a[0] < b[0] ? -1 : 1)));
 function ensureDraft() {
-  if (db.draft && db.draft.date !== todayStr() && !draftHasDone()) db.draft = null;
-  if (!db.draft || !dayById(db.draft.dayId)) {
-    const last = lastSession();
-    db.draft = newDraft(L.nextDayId(rotation(), last ? last.dayId : null));
+  const last = lastSession(), next = L.nextDayId(rotation(), last ? last.dayId : null), d = db.draft;
+  if (d) {
+    const saved = db.sessions.find((s) => s.id === d.id);
+    if (saved && (!draftHasDone() || doneSets(Object.entries(d.lifts)) === doneSets(saved.lifts.map((e) => [e.liftId, e])))) db.draft = null; // already saved
+    else if (!draftHasDone() && (d.date !== todayStr() || !dayById(d.dayId) || (d.auto && d.dayId !== next))) db.draft = null; // untouched: today, and the day that is up
+    else if (dayById(d.dayId)) d.dayName = dayById(d.dayId).name;
+  }
+  if (!db.draft) {
+    db.draft = newDraft(next);
+    db.draft.auto = true; // picked by the rotation, not by you
     saveDraftNow();
   }
   syncDraft();
@@ -491,7 +594,7 @@ function ensureDraft() {
 /** Keep the draft in step with the routine and with targets that changed (hold, step back, edits). */
 function syncDraft() {
   const d = db.draft;
-  const day = dayById(d.dayId);
+  const day = draftDay();
   let changed = false;
   day.liftIds.forEach((id) => {
     const lf = lift(id);
@@ -516,8 +619,8 @@ function seasonChip() {
 /** Sets and targets done so far today, for the progress bar. */
 function dayProgress() {
   const d = db.draft;
-  if (!d || !dayById(d.dayId)) return { lifts: 0, sets: 0, done: 0, hit: 0, complete: 0 };
-  const ids = dayById(d.dayId).liftIds.filter((id) => d.lifts[id] && !d.lifts[id].skipped);
+  if (!d) return { lifts: 0, sets: 0, done: 0, hit: 0, complete: 0 };
+  const ids = draftIds().filter((id) => !d.lifts[id].skipped);
   let sets = 0, done = 0, hit = 0, complete = 0;
   ids.forEach((id) => {
     const dl = d.lifts[id];
@@ -540,7 +643,7 @@ function patchHero() {
 }
 function todayView() {
   const d = ensureDraft();
-  const day = dayById(d.dayId);
+  const day = draftDay();
   const chips = db.routine.days.map((x) => `<button class="chip ${x.id === d.dayId ? 'on' : ''}" data-act="switch-day" data-id="${x.id}" aria-pressed="${x.id === d.dayId}">${esc(x.name)}</button>`).join('');
   const CR = careerNow();
   const p = dayProgress();
@@ -550,7 +653,7 @@ function todayView() {
   if (L.reviewDue(db.meta, A.firstDate, todayStr(), A.settings.reviewDays)) banners.push(`<div class="banner accent"><span class="ico">📋</span><div class="grow">Your two-week review is ready.</div><button class="btn sm" data-act="tab" data-tab="review">Open</button></div>`);
   if (A.slip.slipping) banners.push(`<div class="banner warn"><span class="ico">⚠</span><div class="grow"><b>Effort slipping.</b> Last 3 sessions average ${f0(A.slip.recent)}, against your norm of ${f0(A.slip.norm)}.</div></div>`);
   if (d.date !== todayStr()) banners.push(`<div class="banner"><span class="ico">🕓</span><div class="grow">This session started ${dLabel(d.date)}. It will be saved on that date.</div><button class="btn sm" data-act="discard-draft">Discard</button></div>`);
-  const ids = day.liftIds.filter((id) => d.lifts[id]);
+  const ids = draftIds();
   const cards = ids.map((id) => liftCard(id)).join('') || `<div class="card"><p class="hint">No lifts on this day yet. Add some in Settings → Days &amp; lifts.</p></div>`;
   const streak = CR.streak.weeks >= 2 ? ` · ${CR.streak.weeks}-week streak` : '';
   return `${appBar()}
@@ -594,14 +697,14 @@ function liftComplete(id) {
 }
 function liftHit(id) {
   const dl = db.draft.lifts[id];
-  return L.evaluateTarget(dl.target, draftWork(dl), L.offsetFor(lift(id), bwNow())).hit;
+  return L.evaluateTarget(dl.target, draftWork(dl), L.offsetFor(lift(id), bwScore())).hit;
 }
 /** A finished lift folds to one line so the next lift is right there. Tap to reopen. */
 function doneCard(id) {
   const lf = lift(id), dl = db.draft.lifts[id], P = A.perLift[id];
   const star = focusNow().includes(id) ? '<span class="star" aria-label="Focus lift">★</span>' : '';
   const work = draftWork(dl);
-  const off = L.offsetFor(lf, bwNow());
+  const off = L.offsetFor(lf, bwScore());
   const hit = liftHit(id);
   const sc = L.liftScore(work, dl.prescribed, off);
   const vs = P.number > 0 ? (sc / P.number - 1) * 100 : null;
@@ -626,7 +729,7 @@ function liftCard(id) {
     return `<section class="card skipped" id="card-${id}"><div class="lift-h"><div><div class="lift-title">${star}${esc(lf.name)}</div>
       <div class="lift-meta">Skipped today: no score, no miss.</div></div><button class="btn sm" data-act="skip" data-id="${id}">Undo</button></div></section>`;
   }
-  const off = L.offsetFor(lf, bwNow());
+  const off = L.offsetFor(lf, bwScore());
   const badges = [];
   if (P.behind) badges.push('<span class="badge bad">▼ Behind</span>');
   if (dl.held) badges.push('<span class="badge accent">⏸ Held</span>');
@@ -689,7 +792,7 @@ function platesHTML(lf, sets) {
 }
 function liveHTML(id) {
   const lf = lift(id), dl = db.draft.lifts[id], P = A.perLift[id];
-  const off = L.offsetFor(lf, bwNow());
+  const off = L.offsetFor(lf, bwScore());
   const work = dl.work.map((s) => ({ w: num(s.w), r: num(s.r), done: !!s.done }));
   const n = work.filter(L.isDone).length;
   if (!n) return `${plural(dl.prescribed, 'working set')}`;
@@ -727,7 +830,7 @@ function goNext(id, liftDone) {
     if (row && !visible(row)) row.scrollIntoView({ behavior: smooth, block: 'center' });
     return;
   }
-  const ids = dayById(db.draft.dayId).liftIds.filter((x) => db.draft.lifts[x]);
+  const ids = draftIds();
   const k = ids.indexOf(id);
   const order = [...ids.slice(k + 1), ...ids.slice(0, k)];
   const nextId = order.find((x) => !db.draft.lifts[x].skipped && !liftComplete(x));
@@ -751,7 +854,7 @@ function patchCard(id) {
   const card = document.getElementById(`card-${id}`);
   if (!card || !db.draft.lifts[id] || db.draft.lifts[id].skipped) return;
   const lf = lift(id), dl = db.draft.lifts[id];
-  const off = L.offsetFor(lf, bwNow());
+  const off = L.offsetFor(lf, bwScore());
   card.querySelectorAll('.set.work').forEach((row) => {
     const i = +row.dataset.i;
     const h = hitSet(dl.work[i], dl.target[i], off);
@@ -770,9 +873,15 @@ function rowCtx(el) {
 }
 function syncRow(row, s) {
   row.querySelectorAll('input.num').forEach((inp) => {
-    const v = num(inp.value);
-    if (inp.dataset.f === 'w') s.w = v; else s.r = v === null ? null : Math.round(v);
+    setField(s, inp.dataset.f, inp.value);
   });
+}
+/** What is typed into a set. A ticked set keeps its number while the box is empty: clearing it never undoes the set. */
+function setField(s, f, text) {
+  let v = num(text);
+  if (f === 'r' && v !== null) v = Math.round(v);
+  if (s.done && (v === null || (f === 'r' && !(v > 0)))) return;
+  s[f] = v;
 }
 
 // ================================================================ REST TIMER
@@ -846,18 +955,18 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 // ================================================================ FINISH + SAVE
 function everyTargetHit() {
   const d = db.draft;
-  const ids = dayById(d.dayId).liftIds.filter((id) => d.lifts[id]);
+  const ids = draftIds();
   return ids.length > 0 && ids.every((id) => {
     const dl = d.lifts[id];
     if (dl.skipped) return false;
-    const off = L.offsetFor(lift(id), bwNow());
+    const off = L.offsetFor(lift(id), bwScore());
     return L.evaluateTarget(dl.target, dl.work.map((s) => ({ w: num(s.w), r: num(s.r), done: !!s.done })), off).hit;
   });
 }
 function finishHTML() {
   const f = ui.fin;
   const d = db.draft;
-  const ids = dayById(d.dayId).liftIds.filter((id) => d.lifts[id]);
+  const ids = draftIds();
   const willSkip = ids.filter((id) => d.lifts[id].skipped || !workDone(d.lifts[id]));
   const partial = ids.filter((id) => !d.lifts[id].skipped && workDone(d.lifts[id]) && d.lifts[id].work.filter((s) => s.done).length < d.lifts[id].prescribed);
   const check = (k, text, sub = '') => `<button class="check ${f[k] ? 'on' : ''}" data-act="fin-check" data-k="${k}" aria-pressed="${!!f[k]}">
@@ -874,14 +983,21 @@ function finishHTML() {
     <div class="field"><textarea class="input" data-fin-note placeholder="Note (optional)" aria-label="Note">${esc(f.note)}</textarea></div>
     <button class="btn primary big" data-act="save-session">Save session</button>`;
 }
+let savingSession = false;
+/** One tap, two taps or two tabs: a workout is saved once. */
 async function saveSession() {
+  if (savingSession || !db.draft || !ui.fin) return;
+  savingSession = true;
+  try { await saveSessionOnce(); } finally { savingSession = false; }
+}
+async function saveSessionOnce() {
   const d = db.draft;
   const f = ui.fin;
-  const day = dayById(d.dayId);
+  const day = draftDay();
   const clean = (arr) => arr.map((s) => ({ w: num(s.w), r: num(s.r), done: !!s.done && num(s.r) > 0 && num(s.w) !== null }));
   const lifts = [];
   for (const [id, dl] of Object.entries(d.lifts)) {
-    if (!day.liftIds.includes(id) && !workDone(dl)) continue;
+    if (!day.liftIds.includes(id) && !liftStarted(dl)) continue;
     const work = clean(dl.work);
     const status = dl.skipped || !work.some((s) => s.done) ? 'skipped' : 'done';
     lifts.push({
@@ -894,17 +1010,23 @@ async function saveSession() {
     bw: bwNow(), tags: f.tags.slice(), note: f.note.trim(), cleanGate: true,
     effort: { clean: !!f.clean, nearFailure: !!f.nearFailure, attempted: !!f.attempted }, lifts,
   };
-  try { await store.putSession(session); } catch (err) { toast(`Couldn't save the session: ${err.message || err}`, { sticky: true }); return; }
+  clearTimeout(draftTimer);
+  let had;
+  try {
+    had = await inLine(() => store.saveNewSession(session));
+    if (had && !sameWorkout(had, session)) {
+      const mine = await confirmSheet('Already saved', 'This workout was saved in another tab, with other sets or answers. Keep that one, or replace it with what you see here?', 'Replace');
+      if (mine) { await inLine(() => store.saveNewSession(session, { replace: true })); had = null; }
+    }
+  } catch (err) { toast(`Couldn't save the session: ${err.message || err}`, { sticky: true, plain: true }); return; }
   const before = careerNow();
-  db.sessions.push(session);
-  sortSessions();
-  db.draft = null;
+  keepSession(had || session);
+  db.draft = null; known.draft = null;
   ui.open = {};
-  await saveKV('draft');
   recompute();
   const after = careerNow();
   ui.earned = { sid: session.id, badges: C.newlyEarned(before, after), rankUp: after.rank.level > before.rank.level ? after.rank : null };
-  deskCall('sendSessionEvent', db, A, session);
+  if (!had) deskCall('sendSessionEvent', db, A, session);
   ui.fin = null;
   ui.tab = 'today';
   render();
@@ -912,6 +1034,7 @@ async function saveSession() {
   openSheet(reportHTML(session.id, true), 'report');
   finalMoment(session.id);
 }
+const sameWorkout = (a, b) => ['date', 'dayId', 'tags', 'note', 'effort', 'lifts'].every((k) => equal(a[k], b[k]));
 /** After a save: count the rating up, and fire confetti only when something was earned. */
 function finalMoment(sid) {
   const st = A.sessionStats.find((x) => x.id === sid);
@@ -1105,7 +1228,7 @@ function seasonEndHTML(i, readOnly = false) {
        <div class="stat"><div class="k">Effort avg</div><div class="v ${r.effortOk ? 'up' : 'down'}">${eff(r.effortAvg)}</div><div class="sub">needs ${eff(S.effortGate)} ${r.effortOk ? '✓' : '✗'}</div></div>
        <div class="stat"><div class="k">Lift CBEs</div><div class="v">${inc.filter((p) => p.cbe).length}/${inc.length}</div></div></div>
        ${r.overall ? `<div class="banner gold"><span class="ico">🏆</span><div class="grow">Season CBE. It's on your career line and your player card for good. Rank: <b>${esc(careerNow().rank.name)}</b>.</div><button class="btn sm" data-act="share-card">Share</button></div>` : ''}`;
-  const nextFocus = ui.nextFocus || L.focusFor(db.meta, i + 1);
+  const nextFocus = ui.nextFocus || L.focusFor(db.meta, i + 1).slice(); // a copy: picking next season's never edits last season's
   ui.nextFocus = nextFocus;
   const picker = readOnly ? '' : `<h2>Season ${i + 2} focus lifts <span class="muted">${nextFocus.length}/5</span></h2>
     <p class="hint">Carried over by default. Pick the lifts that matter most for you next.</p>
@@ -1115,7 +1238,7 @@ function seasonEndHTML(i, readOnly = false) {
     ${verdict}
     <h3>Per lift <span class="muted">average vs bar (1.01 × best of seed and earlier seasons)</span></h3>
     ${rows ? `<div class="t-wrap"><table class="t"><thead><tr><th>Lift</th><th>Avg</th><th>Bar</th><th>Change</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="hint">No lift had 2+ sessions this season.</p>'}
-    ${sat.length ? `<p class="hint small">Sat out (fewer than 2 sessions): ${sat.map((p) => esc(liftName(p.liftId))).join(', ')}</p>` : ''}
+    ${sat.length ? `<p class="hint small">Sat out (fewer than 2 sessions, or no weight to score): ${sat.map((p) => esc(liftName(p.liftId))).join(', ')}</p>` : ''}
     <div class="grid2">
       <div class="card tight"><div class="k small muted">Biggest gains</div><ul class="list">${gains.map((p) => `<li><span>${esc(liftName(p.liftId))}</span><span class="up">${pct(p.pct)}</span></li>`).join('') || '<li class="muted">—</li>'}</ul></div>
       <div class="card tight"><div class="k small muted">Biggest drops</div><ul class="list">${drops.map((p) => `<li><span>${esc(liftName(p.liftId))}</span><span class="down">${pct(p.pct)}</span></li>`).join('') || '<li class="muted">—</li>'}</ul></div>
@@ -1311,6 +1434,7 @@ function historyView() {
     return `<h1>History</h1>${seg}${list || '<p class="hint">No sessions yet.</p>'}`;
   }
   const ids = orderedLiftIds(activeLiftIds());
+  const loose = looseLiftIds().filter((id) => A.perLift[id] && A.perLift[id].timeline.length);
   const archived = Object.values(db.routine.lifts).filter((l) => l.archived && A.perLift[l.id] && A.perLift[l.id].timeline.length).map((l) => l.id);
   const row = (id) => {
     const P = A.perLift[id];
@@ -1319,13 +1443,13 @@ function historyView() {
     return `<button class="row-btn" data-act="open-lift" data-id="${id}"><span>${starName(id)}${P.behind ? ' <span class="badge bad">▼ Behind</span>' : ''}<span class="sub">${P.timeline.length} sessions · target ${esc(fs(P.target.sets))}</span></span>
       <span class="r">${f1(P.number)}${last ? `<span class="sub">${pct((last.ratio - 1) * 100)} last</span>` : ''} <span class="chev">›</span></span></button>`;
   };
-  return `<h1>History</h1>${seg}${ids.map(row).join('')}${archived.length ? `<h3>Archived</h3>${archived.map(row).join('')}` : ''}`;
+  return `<h1>History</h1>${seg}${ids.map(row).join('')}${loose.length ? `<h3>Not on a day</h3>${loose.map(row).join('')}` : ''}${archived.length ? `<h3>Archived</h3>${archived.map(row).join('')}` : ''}`;
 }
 function liftDetailHTML(id) {
   const lf = lift(id), P = A.perLift[id];
   if (!lf || !P) { ui.hist.liftId = null; return historyView(); }
   const tl = P.timeline;
-  const off0 = L.offsetFor(lf, lf.seed.bw);
+  const off0 = P.seedOffset;
   const labels = ['Seed', ...tl.map((t) => dLabel(t.date))];
   const seasonSegs = [];
   A.seasons.forEach((s, si) => {
@@ -1531,9 +1655,10 @@ function dayPage(dayId) {
 }
 function allLiftsPage() {
   const act = activeLiftIds();
+  const loose = looseLiftIds();
   const arch = Object.values(db.routine.lifts).filter((l) => l.archived).map((l) => l.id);
   const row = (id) => `<button class="row-btn" data-act="edit-lift" data-id="${id}"><span>${esc(liftName(id))}<span class="sub">${esc(L.EQUIPMENT_LABEL[lift(id).equipment])} · ${lift(id).sets} sets · ${lift(id).repMin}–${lift(id).repMax} · ${esc(incLabel(lift(id)))}</span></span><span class="chev">›</span></button>`;
-  return `${backBtn()}<h1>All lifts</h1>${act.map(row).join('')}${arch.length ? `<h3>Archived</h3>${arch.map(row).join('')}` : ''}<p class="hint small">To add a lift, open a day in Days &amp; rotation.</p>`;
+  return `${backBtn()}<h1>All lifts</h1>${act.map(row).join('')}${loose.length ? `<h3>Not on a day</h3>${loose.map(row).join('')}` : ''}${arch.length ? `<h3>Archived</h3>${arch.map(row).join('')}` : ''}<p class="hint small">To add a lift, open a day in Days &amp; rotation.</p>`;
 }
 function openLiftForm(id, dayId = null) {
   if (id) {
@@ -1542,7 +1667,7 @@ function openLiftForm(id, dayId = null) {
       isNew: false, id, dayId, name: lf.name, equipment: lf.equipment, perSide: lf.perSide, sets: lf.sets,
       repMin: lf.repMin, repMax: lf.repMax, increment: lf.increment, base: lf.base || 0, stack: lf.stack || '',
       ramp: lf.ramp.map((s) => ({ w: s.w ?? '', r: s.r ?? 10 })), drop: lf.drop.length > 0, dropW: lf.drop[0] ? lf.drop[0].w ?? '' : '',
-      work: (P ? P.baseline : lf.seed.sets).map((s) => ({ w: s.w, r: s.r })), archived: lf.archived,
+      work: (P ? P.baseline : lf.seed && lf.seed.sets.length ? lf.seed.sets : Array.from({ length: lf.sets || 3 }, () => ({ w: '', r: lf.reps || 10 }))).map((s) => ({ w: s.w, r: s.r })), archived: lf.archived,
     };
   } else {
     const d = L.equipmentDefaults('machine');
@@ -1626,9 +1751,11 @@ async function saveLiftForm() {
     return;
   }
   const lf = lift(f.id), P = A.perLift[f.id];
-  const before = JSON.stringify(L.heavyFirst(P ? P.baseline : lf.seed.sets));
+  const fresh = !(lf.seed && lf.seed.sets && lf.seed.sets.length); // a lift that never got its starting sets: these are them
+  const before = JSON.stringify(L.heavyFirst(P ? P.baseline : fresh ? [] : lf.seed.sets));
   Object.assign(lf, { name, equipment: f.equipment, perSide: !!f.perSide, repMin: rmin, repMax: rmax, increment: inc, base, stack, bodyweight, ramp, drop, sets: work.length });
-  if (JSON.stringify(L.heavyFirst(work)) !== before) {
+  if (fresh) lf.seed = { sets: L.heavyFirst(work), bw: bwNow(), date: today };
+  else if (JSON.stringify(L.heavyFirst(work)) !== before) {
     db.events.push({ id: uid(), type: 'rebase', liftId: lf.id, ts: Date.now(), date: today, sets: L.heavyFirst(work) });
     await saveKV('events');
   }
@@ -1727,36 +1854,51 @@ async function exportBackup() {
   }
   db.meta.lastExportAt = todayStr();
   await saveKV('meta');
-  toast(`Backup exported: ${name}`);
+  toast(`Backup exported: ${name}`, { plain: true });
   render();
 }
 /** Settings without the hub URL (secret path) and key. Local copy so export works even if desk.js didn't load. */
 function redactHub(settings) { const out = { ...(settings || {}) }; delete out.hubUrl; delete out.hubKey; return out; }
-/** IDs end up in HTML attributes, so only accept plain slug/uuid characters from a file. */
-function backupIdsSafe(data) {
-  const okId = (x) => typeof x === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(x);
-  try {
-    const lifts = data.routine.lifts || {};
-    if (!Object.keys(lifts).every((k) => okId(k) && okId(lifts[k].id) && lifts[k].id === k)) return false;
-    if (!(data.routine.days || []).every((d) => okId(d.id) && (d.liftIds || []).every(okId))) return false;
-    if (!data.sessions.every((s) => okId(s.id) && okId(s.dayId) && /^\d{4}-\d{2}-\d{2}$/.test(s.date) && (s.lifts || []).every((e) => okId(e.liftId)))) return false;
-    if (!(data.events || []).every((e) => okId(e.liftId))) return false;
-    return true;
-  } catch { return false; }
+/** What a restore would take away, in one or two sentences. */
+function goingText(g, sets) {
+  const less = [[g.sessions.less, 'session'], [g.lifts.less, 'lift'], [g.events.less, 'plan change']], other = [[g.sessions.other, 'session'], [g.lifts.other, 'lift'], [g.events.other, 'plan change']];
+  const list = (a) => { const x = a.filter(([n]) => n).map(([n, w]) => plural(n, w)); return x.length > 1 ? `${x.slice(0, -1).join(', ')} and ${x[x.length - 1]}` : x[0] || ''; };
+  const goes = list(less), changes = list(other);
+  return [goes ? `Not in the file, so deleted here: ${goes}.` : 'Nothing you have now would be deleted.', changes ? `Changed to the file's version: ${changes}.` : '', sets ? `The workout in progress goes too (${plural(sets, 'set')} done).` : ''].filter(Boolean).join(' ');
 }
 async function importBackup(file) {
   let data;
-  try { data = JSON.parse(await file.text()); } catch { toast('That file isn\'t valid JSON.'); return; }
-  if (!data || data.app !== 'cbe-tracker' || !data.routine || !Array.isArray(data.sessions)) { toast('That isn\'t a CBE backup.'); return; }
-  if (!backupIdsSafe(data)) { toast('That backup has malformed IDs, so it wasn\'t imported.'); return; }
-  const yes = await confirmSheet('Replace all data?', `This replaces everything on this device with the backup from ${data.exportedAt ? new Date(data.exportedAt).toLocaleString() : 'that file'} (${plural(data.sessions.length, 'session')}).${signedIn() ? ' Your account is changed to match, on every device.' : ''}`, 'Replace', true);
-  if (!yes) return;
+  try { data = JSON.parse(await file.text()); } catch { toast('That file isn\'t valid JSON.', { plain: true }); return; }
+  const c = checkBackup(data);
+  if (!c.ok) { toast(`Nothing was changed. ${c.error}`, { ms: 9000, plain: true }); return; }
+  const when = data.exportedAt && !Number.isNaN(Date.parse(data.exportedAt)) ? new Date(data.exportedAt).toLocaleString() : 'that file';
+  // Counted on what is really saved, and counted again after your answer in case another tab or a sync added something.
+  const count = async () => {
+    await inLine(() => {}); const now = await store.loadAll(), d = now.draft, g = wouldGo(now, data);
+    const sets = d && !(data.draft && data.draft.id === d.id) ? Object.values(d.lifts || {}).reduce((n, l) => n + ['work', 'ramp', 'drop'].reduce((m, k) => m + (l[k] || []).filter((s) => s.done).length, 0), 0) : 0;
+    return { g, sets, now };
+  };
+  let seen = await count();
+  for (;;) {
+    const n = seen.g.sessions.less;
+    const yes = await confirmSheet('Replace all data?', `This replaces everything on this device with the backup from ${when}: ${plural(data.sessions.length, 'session')}, ${plural(Object.keys(data.routine.lifts).length, 'lift')} and ${plural(data.events.length, 'plan change')}. ${goingText(seen.g, seen.sets)}${signedIn() ? ' You are asked about your account after this.' : ''}`, n ? `Replace, delete ${plural(n, 'session')}` : 'Replace', true);
+    if (!yes) return;
+    const again = await count();
+    if (equal(again.g, seen.g) && again.sets === seen.sets) break;
+    seen = again;
+  }
   // The hub link belongs to this device: keep it, and never take one from a file.
   const settings = { ...redactHub(data.settings || {}) };
   if (db.settings && db.settings.hubUrl) settings.hubUrl = db.settings.hubUrl;
   if (db.settings && db.settings.hubKey) settings.hubKey = db.settings.hubKey;
-  await store.replaceAll({ settings, routine: data.routine, events: data.events || [], meta: data.meta || {}, draft: data.draft || null, sessions: data.sessions });
-  await loadState();
+  clearTimeout(draftTimer); clearTimeout(setupTimer);
+  try {
+    await inLine(async () => {
+      await store.replaceAll({ settings, routine: data.routine, events: data.events, meta: data.meta, draft: data.draft || null, sessions: data.sessions }, { keep: ['hub'] });
+      await loadState();
+    });
+  } catch (err) { toast(`Nothing was changed. The backup could not be stored: ${err.message || err}`, { ms: 9000, plain: true }); return; }
+  ui.setup = null; ui.form = null; ui.open = {};
   recompute();
   ui.tab = 'today'; ui.set = { page: null };
   render();
@@ -1765,7 +1907,7 @@ async function importBackup(file) {
 
 // ================================================================ ACTIONS
 const ACT = {
-  tab(el) { ui.tab = el.dataset.tab; if (ui.tab !== 'history') ui.hist.liftId = null; if (ui.tab === 'settings') ui.set = { page: null }; render(); window.scrollTo(0, 0); },
+  tab(el) { ui.form = null; ui.tab = el.dataset.tab; if (ui.tab !== 'history') ui.hist.liftId = null; if (ui.tab === 'settings') ui.set = { page: null }; render(); window.scrollTo(0, 0); },
   'close-sheet'() {
     if (ui.sheet === 'review') markReviewed(false);
     closeSheet(); render(); launchChecks({ review: false });
@@ -1842,7 +1984,8 @@ const ACT = {
     syncRow(c.row, c.s);
     const d = +el.dataset.d;
     if (el.dataset.f === 'w') { const nw = L.stepWeight(num(c.s.w) ?? 0, lift(c.id), A.settings, d); if (nw !== null) c.s.w = Math.max(0, nw); }
-    else c.s.r = Math.max(0, (num(c.s.r) ?? 0) + d);
+    else c.s.r = Math.max(c.s.done ? 1 : 0, (num(c.s.r) ?? 0) + d);
+    db.draft.auto = false;
     saveDraftNow(); rerenderCard(c.id); patchHero();
   },
   'toggle-done'(el) {
@@ -1851,6 +1994,7 @@ const ACT = {
     const wasComplete = liftComplete(c.id);
     if (!c.s.done) {
       if (num(c.s.w) === null || !(num(c.s.r) > 0)) { toast('Enter weight and reps first'); return; }
+      if (!draftHasDone()) { db.draft.date = todayStr(); db.draft.startedAt = Date.now(); } // the workout starts with its first set
       c.s.done = true;
       if (navigator.vibrate) navigator.vibrate(12);
       if (c.kind === 'work' || c.kind === 'ramp') startRest();
@@ -1888,7 +2032,7 @@ const ACT = {
   async 'rest-sound'() { db.settings.restSound = !restSound(); await saveKV('settings'); render(); },
   'add-set'(el) { const dl = db.draft.lifts[el.dataset.id]; const last = dl.work[dl.work.length - 1] || { w: 0, r: 10 }; dl.work.push({ w: last.w, r: last.r, done: false }); saveDraftNow(); rerenderCard(el.dataset.id); },
   'remove-set'(el) { const dl = db.draft.lifts[el.dataset.id]; if (dl.work.length > dl.prescribed) dl.work.pop(); saveDraftNow(); rerenderCard(el.dataset.id); },
-  skip(el) { const dl = db.draft.lifts[el.dataset.id]; dl.skipped = !dl.skipped; saveDraftNow(); rerenderCard(el.dataset.id); patchHero(); },
+  skip(el) { const dl = db.draft.lifts[el.dataset.id]; dl.skipped = !dl.skipped; db.draft.auto = false; saveDraftNow(); rerenderCard(el.dataset.id); patchHero(); },
   async hold(el) {
     const id = el.dataset.id, lf = lift(id), dl = db.draft.lifts[id];
     if (!lf.hold) { lf.hold = { sets: deep(dl.target), since: todayStr() }; dl.held = true; toast('Held: this target repeats and misses don\'t count.'); }
@@ -1918,6 +2062,8 @@ const ACT = {
   },
   finish() {
     if (!draftHasDone() || !Object.values(db.draft.lifts).some((dl) => !dl.skipped && workDone(dl))) { toast('Mark at least one working set done first'); return; }
+    const hole = Object.entries(db.draft.lifts).find(([, dl]) => ['work', 'ramp', 'drop'].some((k) => dl[k].some((x) => x.done && (num(x.w) === null || !(num(x.r) > 0)))));
+    if (hole) { ui.open = { ...(ui.open || {}), [hole[0]]: true }; render(); const el = document.getElementById(`card-${hole[0]}`); if (el) el.scrollIntoView({ block: 'center' }); toast(`${liftName(hole[0])}: a ticked set has no weight or reps. Fill it in, or untick it.`, { ms: 6000 }); return; }
     const all = everyTargetHit();
     ui.fin = { clean: false, nearFailure: false, attempted: all, prefilled: all, tags: [], note: '' };
     openSheet(finishHTML(), 'finish');
@@ -1927,17 +2073,18 @@ const ACT = {
   'save-session'() { saveSession(); },
   // report / history
   'open-report'(el) { openSheet(reportHTML(el.dataset.id, false), 'report'); },
-  'edit-session'(el) { openSheet(editSessionHTML(el.dataset.id), 'edit'); },
+  'edit-session'(el) { const s = db.sessions.find((x) => x.id === el.dataset.id); if (!s) return; ui.edit = deep(s); ui.editBase = deep(s); openSheet(editSessionHTML(), 'edit'); },
   async 'delete-session'(el) {
     if (!(await confirmSheet('Delete this session?', 'Its scores, misses, and flags are removed and everything after it recalculates.', 'Delete', true))) return;
-    await store.deleteSession(el.dataset.id);
+    await inLine(() => store.deleteSession(el.dataset.id));
+    deskCall('dropEvent', el.dataset.id);
     db.sessions = db.sessions.filter((s) => s.id !== el.dataset.id);
     recompute(); cloudCall('changed', true); closeSheet(); render(); toast('Session deleted.');
   },
-  'es-check'(el) { const s = ui.edit; s.effort[el.dataset.k] = !s.effort[el.dataset.k]; openSheet(editSessionHTML(s.id), 'edit'); },
-  'es-tag'(el) { toggleIn(ui.edit.tags, el.dataset.t, 99); openSheet(editSessionHTML(ui.edit.id), 'edit'); },
-  'es-done'(el) { const e = ui.edit.lifts[+el.dataset.li]; const s = e.work[+el.dataset.i]; s.done = !s.done; openSheet(editSessionHTML(ui.edit.id), 'edit'); },
-  'es-status'(el) { const e = ui.edit.lifts[+el.dataset.li]; e.status = e.status === 'done' ? 'skipped' : 'done'; if (e.status === 'done' && !e.work.length) e.work = e.target.map((t) => ({ w: t.w, r: t.r, done: true })); openSheet(editSessionHTML(ui.edit.id), 'edit'); },
+  'es-check'(el) { const s = ui.edit; s.effort[el.dataset.k] = !s.effort[el.dataset.k]; reopenEdit(); },
+  'es-tag'(el) { toggleIn(ui.edit.tags, el.dataset.t, 99); reopenEdit(); },
+  'es-done'(el) { const e = ui.edit.lifts[+el.dataset.li]; const s = e.work[+el.dataset.i]; s.done = !s.done; reopenEdit(); },
+  'es-status'(el) { const e = ui.edit.lifts[+el.dataset.li]; e.status = e.status === 'done' ? 'skipped' : 'done'; if (e.status === 'done' && !e.work.length) e.work = e.target.map((t) => ({ w: t.w, r: t.r, done: true })); reopenEdit(); },
   async 'es-save'() { await saveEditedSession(); },
   'hist-mode'(el) { ui.hist.mode = el.dataset.m; render(); },
   'open-lift'(el) { ui.hist.liftId = el.dataset.id; render(); window.scrollTo(0, 0); },
@@ -1957,17 +2104,18 @@ const ACT = {
   'mark-reviewed'() { markReviewed(true); },
   'go-editor'() { closeSheet(); ui.tab = 'settings'; ui.set = { page: 'days' }; render(); window.scrollTo(0, 0); },
   // settings
-  'set-page'(el) { ui.set = { page: el.dataset.p || null, dayId: ui.set.dayId }; ui.focusSel = null; render(); window.scrollTo(0, 0); },
+  'set-page'(el) { ui.form = null; ui.set = { page: el.dataset.p || null, dayId: ui.set.dayId }; ui.focusSel = null; render(); window.scrollTo(0, 0); },
   'open-day'(el) { ui.set = { page: 'day', dayId: el.dataset.id }; render(); window.scrollTo(0, 0); },
-  async 'day-move'(el) { moveIn(db.routine.days, db.routine.days.findIndex((d) => d.id === el.dataset.id), +el.dataset.d); await saveKV('routine'); render(); },
-  async 'add-day'() { const id = `day-${Math.random().toString(36).slice(2, 7)}`; db.routine.days.push({ id, name: `Day ${db.routine.days.length + 1}`, liftIds: [] }); await saveKV('routine'); ui.set = { page: 'day', dayId: id }; render(); },
+  async 'day-move'(el) { moveIn(db.routine.days, db.routine.days.findIndex((d) => d.id === el.dataset.id), +el.dataset.d); await saveKV('routine'); recompute(); render(); },
+  async 'add-day'() { const id = `day-${Math.random().toString(36).slice(2, 7)}`; db.routine.days.push({ id, name: `Day ${db.routine.days.length + 1}`, liftIds: [] }); await saveKV('routine'); recompute(); ui.set = { page: 'day', dayId: id }; render(); },
   async 'delete-day'(el) {
     if (!(await confirmSheet('Delete this day?', 'Its lifts stay in your history and can be added to another day.', 'Delete', true))) return;
+    if (db.draft && db.draft.dayId === el.dataset.id) db.draft.dayName = draftDay().name;
     db.routine.days = db.routine.days.filter((d) => d.id !== el.dataset.id);
     if (db.draft && db.draft.dayId === el.dataset.id && !draftHasDone()) db.draft = null;
-    await saveKV('routine'); await saveDraftNow(); ui.set = { page: 'days' }; render();
+    await saveKV('routine'); await saveDraftNow(); recompute(); ui.set = { page: 'days' }; render();
   },
-  async 'lift-move'(el) { const d = dayById(ui.set.dayId); moveIn(d.liftIds, d.liftIds.indexOf(el.dataset.id), +el.dataset.d); await saveKV('routine'); render(); },
+  async 'lift-move'(el) { const d = dayById(ui.set.dayId); moveIn(d.liftIds, d.liftIds.indexOf(el.dataset.id), +el.dataset.d); await saveKV('routine'); recompute(); render(); },
   async 'lift-remove'(el) { const d = dayById(ui.set.dayId); d.liftIds = d.liftIds.filter((x) => x !== el.dataset.id); await saveKV('routine'); recompute(); render(); toast('Removed from this day. History kept.'); },
   'new-lift'(el) { openLiftForm(null, el.dataset.day); render(); window.scrollTo(0, 0); },
   'edit-lift'(el) { const back = ui.tab === 'history' ? null : ui.set.page; openLiftForm(el.dataset.id, ui.set.dayId); ui.set.back = back === 'day' ? 'day' : back || 'lifts'; render(); window.scrollTo(0, 0); },
@@ -1979,7 +2127,7 @@ const ACT = {
     const id = ui.form.id;
     if (!(await confirmSheet('Archive this lift?', 'It leaves every day. History, seasons, and trends keep it.', 'Archive', true))) return;
     lift(id).archived = true; db.routine.days.forEach((d) => { d.liftIds = d.liftIds.filter((x) => x !== id); });
-    if (db.draft) delete db.draft.lifts[id];
+    if (db.draft && db.draft.lifts[id] && !liftStarted(db.draft.lifts[id])) delete db.draft.lifts[id];
     await saveKV('routine'); await saveDraftNow(); recompute(); ui.form = null; ui.set = { page: 'lifts' }; render(); toast('Archived.');
   },
   async 'ef-unarchive'() { lift(ui.form.id).archived = false; ui.form.archived = false; await saveKV('routine'); recompute(); render(); toast('Unarchived. Add it to a day in Days & rotation.'); },
@@ -1992,7 +2140,7 @@ const ACT = {
     await saveKV('settings'); render();
   },
   'focus-toggle'(el) { toggleIn(ui.focusSel, el.dataset.id, 5); render(); },
-  async 'focus-save'() { db.meta.focus = { ...(db.meta.focus || {}), [seasonIdx()]: ui.focusSel.slice(0, 5) }; ui.focusSel = null; await saveKV('meta'); ui.set = { page: null }; render(); toast('Focus lifts saved.'); },
+  async 'focus-save'() { db.meta.focus = { ...(db.meta.focus || {}), [seasonIdx()]: ui.focusSel.slice(0, 5) }; ui.focusSel = null; await saveKV('meta'); recompute(); ui.set = { page: null }; render(); toast('Focus lifts saved.'); },
   async 'rules-save'() {
     const vals = {};
     document.querySelectorAll('[data-rule]').forEach((inp) => { vals[inp.dataset.rule] = num(inp.value); });
@@ -2030,7 +2178,8 @@ const ACT = {
     if (!(await confirmSheet('Erase everything?', `All sessions, settings, and your routine numbers on this device will be deleted. ${signedIn() ? 'You are signed out first, and your account keeps its copy.' : 'Export a backup first if you might want them.'}`, 'Erase', true))) return;
     if (!(await confirmSheet('Are you sure?', signedIn() ? 'You can sign in again to get your history back.' : 'This cannot be undone.', 'Erase all data', true))) return;
     await cloudCall('unlink');
-    await store.replaceAll({});
+    db.draft = null; clearTimeout(draftTimer);
+    await inLine(() => store.replaceAll({}));
     location.reload();
   },
 };
@@ -2044,8 +2193,9 @@ async function markReviewed(close) {
 }
 
 // ---------------------------------------------------------------- edit a past session
-function editSessionHTML(sid) {
-  if (!ui.edit || ui.edit.id !== sid) ui.edit = deep(db.sessions.find((s) => s.id === sid));
+/** What you typed is already in ui.edit (onInput), so drawing the form again loses nothing. */
+function reopenEdit() { const sh = $('#sheet'), top = sh.scrollTop; openSheet(editSessionHTML(), 'edit'); sh.scrollTop = top; }
+function editSessionHTML() {
   const s = ui.edit;
   const lifts = s.lifts.map((e, li) => `<div class="card tight"><div class="lift-h"><div class="lift-title">${esc(liftName(e.liftId))}</div>
       <button class="btn sm" data-act="es-status" data-li="${li}">${e.status === 'done' ? 'Mark skipped' : 'Mark done'}</button></div>
@@ -2063,15 +2213,27 @@ function editSessionHTML(sid) {
     <div class="field"><textarea class="input" data-es-note aria-label="Note">${esc(s.note || '')}</textarea></div>
     <button class="btn primary big" data-act="es-save">Save changes</button>`;
 }
+let savingEdit = false;
 async function saveEditedSession() {
-  const s = ui.edit;
-  document.querySelectorAll('[data-es]').forEach((inp) => { const e = s.lifts[+inp.dataset.es]; const w = e.work[+inp.dataset.i]; w[inp.dataset.k] = num(inp.value); });
-  const dIn = $('[data-es-date]'); if (dIn && /^\d{4}-\d{2}-\d{2}$/.test(dIn.value)) s.date = dIn.value;
-  const nIn = $('[data-es-note]'); if (nIn) s.note = nIn.value.trim();
-  s.lifts.forEach((e) => { e.work = e.work.map((w) => ({ w: w.w, r: w.r, done: !!w.done && w.r > 0 && w.w !== null })); if (e.status === 'done' && !e.work.some((w) => w.done)) e.status = 'skipped'; });
-  await store.putSession(s);
-  const i = db.sessions.findIndex((x) => x.id === s.id); db.sessions[i] = s; sortSessions();
-  ui.edit = null; recompute(); closeSheet(); render(); toast('Session updated. Everything after it recalculated.');
+  if (savingEdit || !ui.edit) return;
+  const s = deep(ui.edit);
+  for (const e of s.lifts) {
+    e.work = e.work.map((w) => ({ w: num(w.w), r: num(w.r), done: !!w.done }));
+    const i = e.status === 'done' ? e.work.findIndex((w) => w.done && (w.w === null || !(w.r > 0))) : -1;
+    if (i >= 0) { toast(`${liftName(e.liftId)}, set ${i + 1}: enter weight and reps, or tap "done" to untick it.`, { ms: 5000 }); return; }
+    e.work = e.work.map((w) => ({ ...w, done: w.done && w.r > 0 && w.w !== null }));
+    if (e.status === 'done' && !e.work.some((w) => w.done)) e.status = 'skipped';
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s.date)) s.date = ui.editBase.date;
+  s.note = String(s.note || '').trim();
+  if (!s.note && !ui.editBase.note) s.note = ui.editBase.note;
+  savingEdit = true;
+  let saved;
+  try { saved = await inLine(() => store.editSession(ui.editBase, s)); }
+  catch (err) { toast(`Not saved: ${err.message || err}. Your changes are still here.`, { ms: 6000, plain: true }); return; }
+  finally { savingEdit = false; }
+  keepSession(saved); recompute(); deskCall('refreshEvent', db, A, saved);
+  closeSheet(); render(); toast(equal(saved, s) ? 'Session updated. Everything after it recalculated.' : 'Session updated. A correction from another device was kept too.');
 }
 
 // ================================================================ input + change handlers
@@ -2079,8 +2241,7 @@ function onInput(e) {
   const t = e.target;
   if (t.matches('.set input.num')) {
     const c = rowCtx(t);
-    const v = num(t.value);
-    if (t.dataset.f === 'w') c.s.w = v; else c.s.r = v === null ? null : Math.round(v);
+    setField(c.s, t.dataset.f, t.value); db.draft.auto = false;
     saveDraftSoon();
     return;
   }
@@ -2096,10 +2257,13 @@ function onInput(e) {
   if (t.dataset.fw !== undefined && ui.form) { ui.form.work[+t.dataset.fw][t.dataset.k] = t.value; return; }
   if (t.dataset.fr !== undefined && ui.form) { ui.form.ramp[+t.dataset.fr][t.dataset.k] = t.value; return; }
   if (t.hasAttribute('data-fin-note') && ui.fin) { ui.fin.note = t.value; return; }
+  if (ui.edit && t.dataset.es !== undefined) { ui.edit.lifts[+t.dataset.es].work[+t.dataset.i][t.dataset.k] = t.value; return; }
+  if (ui.edit && t.hasAttribute('data-es-note')) { ui.edit.note = t.value; return; }
+  if (ui.edit && t.hasAttribute('data-es-date')) { ui.edit.date = t.value; return; }
 }
 async function onChange(e) {
   const t = e.target;
-  if (t.matches('.set input.num')) { const c = rowCtx(t); saveDraftNow(); patchCard(c.id); return; }
+  if (t.matches('.set input.num')) { const c = rowCtx(t); if (c.s.done && num(t.value) !== c.s[t.dataset.f]) t.value = c.s[t.dataset.f] ?? ''; saveDraftNow(); patchCard(c.id); return; }
   if (t.id === 'import-file' && t.files && t.files[0]) { const f = t.files[0]; t.value = ''; importBackup(f); return; }
   if (t.dataset.ef === 'equipment' && ui.form) {
     const d = L.equipmentDefaults(t.value);
@@ -2126,7 +2290,7 @@ async function onChange(e) {
     await saveKV('settings'); recompute(); toast('Bodyweight saved.'); return;
   }
   if (t.dataset.suDay) { const d = dayById(t.dataset.suDay); if (d) { d.name = t.value.replace(/\s+/g, ' ').trim().slice(0, 24) || d.name; await saveKV('routine'); } return; }
-  if (t.dataset.dayname) { const d = dayById(t.dataset.dayname); d.name = t.value.trim() || d.name; await saveKV('routine'); return; }
+  if (t.dataset.dayname) { const d = dayById(t.dataset.dayname); d.name = t.value.trim() || d.name; await saveKV('routine'); recompute(); return; }
   if (t.dataset.addExisting && t.value) {
     const d = dayById(t.dataset.addExisting); const lf = lift(t.value);
     lf.archived = false; if (!d.liftIds.includes(lf.id)) d.liftIds.push(lf.id);
@@ -2146,6 +2310,7 @@ function launchChecks({ review = true } = {}) {
 }
 async function loadState() {
   const data = await store.loadAll();
+  [...SHARED, 'draft'].forEach((k) => { known[k] = data[k] ? deep(data[k]) : null; });
   db.settings = data.settings || {};
   db.routine = data.routine || defaultRoutine();
   db.sessions = data.sessions || [];
@@ -2156,17 +2321,22 @@ async function loadState() {
   db.meta.seasons = db.meta.seasons || [];
   db.meta.seasonsSeen = db.meta.seasonsSeen || [];
   sortSessions();
-  if (!data.routine) await saveKV('routine');
+  if (!data.routine) saveKV('routine');
 }
 // Service worker: listen first (before any await) so an update that activates early isn't missed.
 let reloading = false;
 const swState = { hadController: 'serviceWorker' in navigator && !!navigator.serviceWorker.controller, notified: false };
 function onNewVersion() {
   if (!swState.hadController || reloading || swState.notified) return;
-  if (performance.now() < 15000 && !draftHasDone()) { reloading = true; location.reload(); return; }
+  const a = document.activeElement;
+  if (handsFull() || (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName))) { swState.waiting = true; return; } // after the edit, see lateUpdate()
+  swState.waiting = false;
+  if (performance.now() < 15000 && !draftHasDone() && db.meta && db.meta.setupDone) { reloading = true; location.reload(); return; }
   swState.notified = true;
   toast('A new version is ready.', { action: 'Reload', fn: () => location.reload(), sticky: true });
 }
+/** What came in during an edit, from another tab or a new version of the app: taken up once the edit is over. */
+function lateUpdate() { if (redrawLater && !handsFull()) { redrawLater = false; redrawSoon(); } if (swState.waiting) onNewVersion(); }
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('message', (e) => { if (e.data && e.data.type === 'sw-activated') onNewVersion(); });
   navigator.serviceWorker.addEventListener('controllerchange', onNewVersion);

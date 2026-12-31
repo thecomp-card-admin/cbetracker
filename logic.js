@@ -74,6 +74,24 @@ export function offsetFor(lift, bw) {
   return Number(lift.base) || 0;
 }
 
+/**
+ * Bodyweight to score a day's bodyweight lifts with: the one saved with that session, else the last one known before
+ * that day, else the first one known after it. A blank bodyweight is not a bodyweight of 0.
+ */
+export function bodyweights(state) {
+  const pts = [];
+  Object.values(state.routine.lifts).forEach((l) => { if (l.seed && Number(l.seed.bw) > 0) pts.push({ date: l.seed.date || '', bw: Number(l.seed.bw) }); });
+  (state.sessions || []).forEach((s) => { if (Number(s.bw) > 0) pts.push({ date: s.date, bw: Number(s.bw) }); });
+  pts.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const now = Number(state.settings && state.settings.bodyweight) || null;
+  return (date, own) => {
+    if (Number(own) > 0) return Number(own);
+    let last = null;
+    for (const p of pts) { if (p.date > date) break; last = p.bw; }
+    return last ?? (pts.length ? pts[0].bw : now);
+  };
+}
+
 // ---------------------------------------------------------------- dates
 
 function toUTC(d) { const [y, m, day] = d.split('-').map(Number); return Date.UTC(y, m - 1, day); }
@@ -155,6 +173,12 @@ export function snapWeight(w, stack) {
   let best = stack[0];
   for (const x of stack) if (x <= w + EPS) best = x;
   return best;
+}
+
+/** Sets with every weight the equipment doesn't have moved to the nearest real one below. No stack: as they are. */
+export function realSets(sets, stack) {
+  if (!stack) return sets;
+  return (sets || []).map((s) => (stack.some((x) => Math.abs(x - s.w) < EPS) ? s : { ...s, w: snapWeight(s.w, stack) }));
 }
 
 /**
@@ -256,19 +280,18 @@ export function evaluateTarget(targetSets, workSets, offset = 0) {
   const d = heavyFirst((workSets || []).filter(isDone));
   if (d.length < t.length) return { hit: false };
   const ok = (ls, ts) => ls.w >= ts.w - EPS && epley(ls.w + offset, ls.r) >= epley(ts.w + offset, ts.r) - EPS;
-  const used = new Array(d.length).fill(false);
-  const match = (i) => {
-    if (i === t.length) return true;
+  // Pair each target with its own set; when the set is taken, see if its owner can move to another one.
+  const owner = new Array(d.length).fill(-1);
+  const place = (i, seen) => {
     for (let j = 0; j < d.length; j++) {
-      if (!used[j] && ok(d[j], t[i])) {
-        used[j] = true;
-        if (match(i + 1)) return true;
-        used[j] = false;
-      }
+      if (seen[j] || !ok(d[j], t[i])) continue;
+      seen[j] = true;
+      if (owner[j] < 0 || place(owner[j], seen)) { owner[j] = i; return true; }
     }
     return false;
   };
-  return { hit: match(0) };
+  const hit = t.every((_, i) => place(i, []));
+  return hit ? { hit, sets: d.filter((_, j) => owner[j] >= 0) } : { hit };
 }
 
 /**
@@ -286,6 +309,19 @@ export function updateBaseline(baseline, workSets, prescribed, offset = 0) {
     return { baseline: cand, updated: true };
   }
   return { baseline, updated: false };
+}
+
+/**
+ * A target you hit is your new best, also when it scores a little lower than the old one: 205 × 8 scores under 200 × 10,
+ * and without this the same target came back forever. Only for the target your best asks for, or one with more weight on
+ * it: an old target (say from a phone that was offline) never pulls a newer best down.
+ */
+export function bestAfter(baseline, work, prescribed, offset, target, lift, settings = DEFAULT_SETTINGS) {
+  const u = updateBaseline(baseline, work, prescribed, offset);
+  if (u.updated || !(target || []).length) return u.baseline;
+  const e = evaluateTarget(target, work, offset);
+  if (!e.hit || !(isMoveUp(baseline, e.sets) || fmtSets(heavyFirst(target)) === fmtSets(computeTarget(baseline, lift, settings).sets))) return baseline;
+  return e.sets;
 }
 
 /**
@@ -455,11 +491,13 @@ export function isUnclean(s) { return !!(s && s.cleanGate && s.effort && s.effor
 
 export function replayLift(lift, items, settings = DEFAULT_SETTINGS) {
   const seedSets = heavyFirst(lift.seed.sets);
-  const seedScore = liftScore(seedSets, seedSets.length, offsetFor(lift, lift.seed.bw));
+  const seedOffset = offsetFor(lift, lift.seed.bw);
+  const seedScore = liftScore(seedSets, seedSets.length, seedOffset);
   const scores = [seedScore];
   let baseline = seedSets;
   let prevWork = seedSets;
   let ch = chInit(seedSets);
+  const stack = stackFor(lift, settings); // an old target your equipment can't be set to counts at the real weight below it
   let streak = [];
   let steppedBack = false;
   const timeline = [];
@@ -482,10 +520,10 @@ export function replayLift(lift, items, settings = DEFAULT_SETTINGS) {
     // Clean-reps gate: a session marked not clean still scores, but no best moves, no target counts as hit,
     // no career best is recorded and no miss is counted. The target simply repeats.
     const gated = !!it.unclean && settings.cleanGate !== false;
-    const hit = gated ? false : evaluateTarget(e.target || [], e.work, offset).hit;
+    const hit = gated ? false : evaluateTarget(realSets(e.target || [], stack), e.work, offset).hit;
     if (hit) streak = [];
     else if (!e.held && !gated) streak.push({ sessionId: it.sessionId, date: it.date, tags: it.tags || [] });
-    if (!gated) baseline = updateBaseline(baseline, e.work, prescribed, offset).baseline;
+    if (!gated) baseline = e.held ? updateBaseline(baseline, e.work, prescribed, offset).baseline : bestAfter(baseline, e.work, prescribed, offset, realSets(e.target, stack), lift, settings);
     const chr = gated ? { next: ch, events: [], flags: {} } : chSession(ch, e.work, settings);
     ch = chr.next;
     scores.push(score);
@@ -501,14 +539,14 @@ export function replayLift(lift, items, settings = DEFAULT_SETTINGS) {
   const bs = behindSeries(timeline, settings);
   timeline.forEach((t, i) => { t.behind = bs[i].behind; });
   const target = lift.hold && lift.hold.sets
-    ? { sets: heavyFirst(lift.hold.sets), kind: 'hold' }
+    ? { sets: heavyFirst(realSets(lift.hold.sets, stack)), kind: 'hold' }
     : computeTarget(baseline, lift, settings);
   if (steppedBack && target.kind !== 'hold') target.kind = 'stepback';
   const suggestion = streak.length >= settings.missesForStepBack
     ? { ...stepBack(baseline, lift, settings), misses: streak.slice(-settings.missesForStepBack) }
     : null;
   return {
-    liftId: lift.id, seedScore, scores, baseline, target, suggestion, ch, timeline,
+    liftId: lift.id, seedScore, seedOffset, scores, baseline, target, suggestion, ch, timeline,
     number: numberOf(scores, settings.numberWindow),
     behind: timeline.length ? timeline[timeline.length - 1].behind : false,
     missStreak: streak.length,
@@ -548,6 +586,23 @@ function seasonStats(L, season, upTo) {
   const xs = L.timeline.filter((t) => t.date >= season.start && t.date < end).map((t) => t.score);
   return { count: xs.length, avg: mean(xs) };
 }
+const bars = new WeakMap(); // one lift's best season average before each season, worked out once per recalculation
+function bestBefore(L, seasons, index) {
+  let c = bars.get(L.timeline);
+  if (!c || c.seasons !== seasons || c.n !== L.timeline.length || c.len !== seasons.length) {
+    const by = seasons.map(() => []); let i = 0;
+    L.timeline.forEach((t) => {
+      const inI = (k) => seasons[k] && t.date >= seasons[k].start && t.date < seasonEnd(seasons[k]);
+      while (i < seasons.length - 1 && !inI(i) && t.date >= seasons[i + 1].start) i += 1;
+      const k = inI(i) ? i : seasonIndexFor(seasons, t.date);
+      if (k >= 0) by[k].push(t.score);
+    });
+    let top = -Infinity; const best = [];
+    by.forEach((xs) => { best.push(top); if (xs.length >= 2) top = Math.max(top, mean(xs)); });
+    bars.set(L.timeline, c = { seasons, n: L.timeline.length, len: seasons.length, best });
+  }
+  return c.best[index];
+}
 
 /**
  * Season CBE check.
@@ -563,13 +618,9 @@ export function seasonResults({ lifts, seasons, index, sessions, settings = DEFA
   const per = [];
   for (const L of lifts) {
     const st = seasonStats(L, season, end);
-    let base = L.seedScore;
-    for (let j = 0; j < index; j++) {
-      const p = seasonStats(L, seasons[j]);
-      if (p.count >= 2 && p.avg > base) base = p.avg;
-    }
+    const base = Math.max(L.seedScore, bestBefore(L, seasons, index));
     const bar = base * (1 + settings.cbePct / 100);
-    const included = st.count >= minSessions;
+    const included = st.count >= minSessions && base > 0; // no load to score (no bodyweight anywhere) = no verdict
     const pct = included && base > 0 ? (st.avg / base - 1) * 100 : null;
     per.push({
       liftId: L.liftId, count: st.count, avg: st.avg, baseline: base, bar, pct, included,
@@ -606,22 +657,24 @@ export function analyze(state, today) {
   const S = { ...DEFAULT_SETTINGS, ...(state.settings || {}) };
   const sessions = (state.sessions || []).slice().sort((a, b) => byTime({ date: a.date, ts: a.finishedAt }, { date: b.date, ts: b.finishedAt }));
   const events = state.events || [];
+  const bwFor = bodyweights(state);
   const lifts = Object.values(state.routine.lifts).filter((l) => l.seed && l.seed.sets && l.seed.sets.length);
   const perLift = {};
   for (const lift of lifts) {
     const items = [];
     for (const s of sessions) {
       const e = s.lifts.find((x) => x.liftId === lift.id);
-      if (e) items.push({ kind: 'session', sessionId: s.id, date: s.date, ts: s.finishedAt || 0, entry: e, bw: s.bw, tags: s.tags || [], unclean: isUnclean(s) });
+      if (e) items.push({ kind: 'session', sessionId: s.id, date: s.date, ts: s.finishedAt || 0, entry: e, bw: lift.bodyweight ? bwFor(s.date, s.bw) : s.bw, tags: s.tags || [], unclean: isUnclean(s) });
     }
     for (const ev of events) if (ev.liftId === lift.id) items.push({ kind: 'event', ...ev });
     items.sort(byTime);
-    perLift[lift.id] = replayLift(lift, items, S);
+    const bare = lift.bodyweight && !(Number(lift.seed.bw) > 0);
+    perLift[lift.id] = replayLift(bare ? { ...lift, seed: { ...lift.seed, bw: bwFor(lift.seed.date || '', null) } } : lift, items, S);
   }
   // per-session stats
   const tlIndex = {};
   Object.values(perLift).forEach((L) => L.timeline.forEach((t) => { tlIndex[`${L.liftId}|${t.sessionId}`] = t; }));
-  const efforts = [];
+  const efforts = [], need = Math.max(S.slipRecent + S.slipNormMax, S.slipWarmup + 1);
   const sessionStats = sessions.map((s) => {
     const pairs = [];
     let targets = 0, hits = 0, held = 0, skipped = 0, logged = 0;
@@ -637,8 +690,8 @@ export function analyze(state, today) {
       lifts2.push({ liftId: e.liftId, score: t.score, number: t.number, ratio: t.ratio, hit: t.hit, held: t.held, moveUp: t.moveUp });
     }
     const effort = effortValue(s.effort);
-    efforts.push(effort);
-    const slip = effortSlip(efforts, S);
+    if (effort !== null) efforts.push(effort);
+    const slip = effortSlip(efforts.slice(-need), S); // it never looks further back than this
     return {
       id: s.id, date: s.date, dayId: s.dayId, dayName: s.dayName, tags: s.tags || [], note: s.note || '',
       rating: sessionRating(pairs), effort, targets, hits, held, skipped, logged, ch, behind, unclean: isUnclean(s) && S.cleanGate !== false,
@@ -649,7 +702,7 @@ export function analyze(state, today) {
   const seasons = extendSeasons((state.meta && state.meta.seasons) || [], firstDate, today, S.seasonWeeks);
   const currentSeason = seasons.length ? seasonIndexFor(seasons, today) : -1;
   return {
-    settings: S, perLift, sessionStats, seasons, currentSeason, firstDate,
+    settings: S, perLift, sessionStats, seasons, currentSeason, firstDate, bwFor,
     slip: effortSlip(sessionStats.map((x) => x.effort), S),
   };
 }
@@ -715,7 +768,7 @@ export function consistency(sessionStats, from, to) {
 /** Two-week team review. */
 export function buildReview(A, meta, today, lastExportAt, routine) {
   const S = A.settings;
-  const from = addDays(today, -S.reviewDays);
+  const from = addDays(today, 1 - S.reviewDays); // 14 days, today included
   const prevFrom = addDays(from, -S.reviewDays);
   const lifts = Object.values(A.perLift)
     .filter((L) => L.timeline.length)

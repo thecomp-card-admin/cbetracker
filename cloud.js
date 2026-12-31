@@ -18,9 +18,9 @@ import { FULL, MOVED, binAdd, clone, freshHist, index, markDelete, markEdit, old
 import * as disk from './store.js';
 import { SUPABASE } from './config.js';
 
-export const APP = 'cbe', VERSION = '2.5.0';
+export const APP = 'cbe', VERSION = '2.6.0';
 const MKEY = `${APP}:sync`, HKEY = 'cloudSync';
-const LOCAL_META = ['persist', 'setupDraft', 'seasons', 'lastExportAt']; // this device only, or worked out again from the sessions
+const LOCAL_META = ['persist', 'setupDraft', 'lastExportAt']; // this device only. Season lengths do travel: every device must count the same seasons
 const OK_ID = /^[A-Za-z0-9_-]{1,80}$/;
 const without = (o, keys) => { const c = { ...(o || {}) }; keys.forEach((k) => delete c[k]); return c; };
 const HUB = ['hubUrl', 'hubKey'];
@@ -62,7 +62,7 @@ export function applyRecord(d, kind, id, v) {
   else if (v === null) return; // days, settings and meta are never deleted
   else if (id === 'days') d.routine = { ...v, lifts: d.routine.lifts };
   else if (id === 'settings') { const keep = {}; HUB.forEach((k) => { if (d.settings && d.settings[k]) keep[k] = d.settings[k]; }); d.settings = { ...without(v, HUB), ...keep }; }
-  else if (id === 'meta') { const keep = {}; LOCAL_META.forEach((k) => { if (d.meta && d.meta[k] !== undefined) keep[k] = d.meta[k]; }); d.meta = { ...without(v, LOCAL_META), ...keep }; }
+  else if (id === 'meta') { const keep = {}; LOCAL_META.forEach((k) => { if (d.meta && d.meta[k] !== undefined) keep[k] = d.meta[k]; }); if (!v.seasons && d.meta && d.meta.seasons) keep.seasons = d.meta.seasons; /* sent by a version before 2.6 */ d.meta = { ...without(v, LOCAL_META), ...keep }; }
 }
 
 /** Synced records that are missing here without having been deleted here: forget them, so the next pull brings them back. */
@@ -105,7 +105,7 @@ function alone(f) {
   const go = () => (navigator.locks && navigator.locks.request ? navigator.locks.request(`${APP}-hist`, f) : f());
   const p = chain.then(go, go); chain = p.catch(() => {}); return p;
 }
-const inMemory = (d) => { H.put(d, { memory: true }); dirtyView = true; };
+const inMemory = (d, disk) => { H.put(d, { memory: true, disk }); dirtyView = true; };
 
 async function prepare() {
   let h = null; try { h = await disk.kvGet(HKEY); } catch { h = null; }
@@ -137,7 +137,7 @@ async function fromDisk(h) {
     seen.set(k, s); n += 1;
   });
   here.forEach((r, k) => { const m = h.recs[k]; if (m && m.x && !there.has(k) && seen.get(k) === sig(r.data)) { applyRecord(d, r.store, r.id, null); seen.delete(k); n += 1; } });
-  if (n) { const whole = H.get().routine !== routineRef; inMemory(d); if (!whole) routineRef = H.get().routine; }
+  if (n) { const whole = H.get().routine !== routineRef; inMemory(d, all); if (!whole) routineRef = H.get().routine; }
 }
 /** What you did in this tab since the last look, noted under each record's own name. Returns how many. */
 function mark(h) {

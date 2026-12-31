@@ -607,7 +607,7 @@ test(`invariants: ${RUNS} random histories — target shape, floor, and 'rep' st
     }
   }
 });
-test(`invariants: best holds — between events the baseline score never drops (${RUNS} histories)`, () => {
+test(`invariants: best holds — the baseline score only ever drops for a target you hit with more weight (${RUNS} histories)`, () => {
   for (let seed = 1; seed <= RUNS; seed++) {
     const R = rng(1000 + seed);
     const lift = randomLift(R, `b${seed}`);
@@ -616,7 +616,7 @@ test(`invariants: best holds — between events the baseline score never drops (
     for (const tl of P.timeline) {
       const sc = L.liftScore(tl.baselineAfter, lift.sets);
       const before = L.liftScore(tl.baselineBefore, lift.sets);
-      ok(sc >= before - 1e-9, `seed ${seed}: baseline dropped on ${tl.date} (${L.fmtSets(tl.baselineBefore)} → ${L.fmtSets(tl.baselineAfter)})`);
+      ok(sc >= before - 1e-9 || (tl.hit && L.isMoveUp(tl.baselineBefore, tl.baselineAfter)), `seed ${seed}: baseline dropped on ${tl.date} (${L.fmtSets(tl.baselineBefore)} → ${L.fmtSets(tl.baselineAfter)})`);
     }
   }
 });
@@ -634,9 +634,45 @@ test(`invariants: hitting the target exactly is a hit, clears the miss streak, a
       entry: { liftId: lift.id, status: 'done', held: false, target: tgt, prescribed: lift.sets, work, ramp: [], drop: [] } }]);
     const P2 = L.replayLift(lift, items2, S);
     eq(P2.missStreak, 0, `seed ${seed}: miss streak after a hit`);
-    const sB = L.liftScore(P.baseline, lift.sets), sT = L.liftScore(tgt, lift.sets);
-    if (sT >= sB - 1e-9) eq(P2.baseline, L.heavyFirst(tgt), `seed ${seed}: hit at or above best should become the best`);
+    eq(P2.baseline, L.heavyFirst(tgt), `seed ${seed}: a target you hit is the new best`);
   }
+});
+test('a target you hit is never asked again: every kind of lift, 60 sessions in a row', () => {
+  for (const eq2 of L.EQUIPMENT) for (let w = 20; w <= 300; w += 20) for (let r = L.equipmentDefaults(eq2).repMin; r <= L.equipmentDefaults(eq2).repMax; r++) {
+    const lift = mkLift(`${eq2}${w}x${r}`, eq2, 3, w, [r, r, r]); const items = []; let prev = '';
+    for (let k = 0; k < 60; k++) {
+      const t = L.replayLift(lift, items, S).target.sets, f = L.fmtSets(t);
+      ok(f !== prev, `${eq2} ${w}x${r}: ${f} twice in a row at session ${k + 1}`); prev = f;
+      items.push({ kind: 'session', sessionId: `h${k}`, date: L.addDays('2026-01-05', k * 3), ts: k, bw: null, tags: [], entry: { liftId: lift.id, status: 'done', held: false, target: t, prescribed: 3, work: t.map((x) => ({ ...x, done: true })), ramp: [], drop: [] } });
+    }
+  }
+});
+test('hitting an old target (an offline phone) never pulls a newer best down; held and not-clean sessions change nothing', () => {
+  const lift = mkLift('o', 'cable', 3, 50, [10, 10, 10]);
+  const best = [{ w: 55, r: 9 }, { w: 50, r: 10 }, { w: 50, r: 10 }], old = [{ w: 55, r: 6 }, { w: 50, r: 10 }, { w: 50, r: 10 }];
+  eq(L.bestAfter(best, old.map((x) => ({ ...x, done: true })), 3, 0, old, lift, S), best);
+  const seed = lift.seed.sets, one = (extra, unclean) => L.replayLift(lift, [{ kind: 'session', sessionId: 'a', date: '2026-02-01', ts: 1, unclean, entry: { status: 'done', prescribed: 3, target: old, work: old.map((x) => ({ ...x, done: true })), ...extra } }], S).baseline;
+  eq(one({}), old); eq(one({ held: true }), seed); eq(one({}, true), seed);
+});
+test('cable stack 11+5.5: a best with an impossible 12 in it never asks for 12 again, and the misses it caused are gone', () => {
+  const lift = mkLift('f', 'cable', 2, 16.5, [10, 12]); lift.seed.sets = [{ w: 16.5, r: 10 }, { w: 12, r: 12 }];
+  const asked = [{ w: 16.5, r: 11 }, { w: 12, r: 12 }], did = [{ w: 16.5, r: 11, done: true }, { w: 11, r: 12, done: true }];
+  const items = ['2026-12-08', '2026-12-18', '2026-12-29'].map((date, k) => ({ kind: 'session', sessionId: `c${k}`, date, ts: k, entry: { status: 'done', prescribed: 2, target: asked, work: did } }));
+  const none = L.replayLift(lift, items, S); eq(L.fmtSets(none.target.sets), '16.5 × 11 · 12 × 12'); ok(none.suggestion, 'without a stack: 3 misses, as on the phone');
+  const set = { ...S, stacks: { cable: '11+5.5' } }, real = L.parseStack('11+5.5');
+  let P = L.replayLift(lift, items, set); ok(!P.suggestion && P.missStreak === 0, 'the misses came from a weight that does not exist'); eq(L.fmtSets(P.baseline), '16.5 × 11 · 11 × 12');
+  const more = items.slice(); let prev = '';
+  for (let k = 0; k < 80; k++) {
+    P = L.replayLift(lift, more, set); const f = L.fmtSets(P.target.sets); ok(f !== prev, `${f} twice in a row`); prev = f;
+    ok(P.target.sets.every((x) => real.includes(x.w)), `asks for ${f}`); ok(L.stepBack(P.baseline, lift, set).sets.every((x) => real.includes(x.w)), 'step back to a weight that is not there');
+    more.push({ kind: 'session', sessionId: `m${k}`, date: L.addDays('2027-01-02', k * 3), ts: k, entry: { status: 'done', prescribed: 2, target: P.target.sets, work: P.target.sets.map((x) => ({ ...x, done: true })) } });
+  }
+  eq(L.replayLift({ ...lift, hold: { sets: asked } }, items, set).target.sets.map((x) => x.w), [16.5, 11], 'a held target too');
+});
+test('evaluateTarget: the same answer as trying every pairing (400 random cases)', () => {
+  const slow = (t, d) => { const fits = (a, b) => a.w >= b.w - 1e-9 && L.epley(a.w, a.r) >= L.epley(b.w, b.r) - 1e-9; const go = (i, used) => i === t.length || d.some((x, j) => !used.includes(j) && fits(x, t[i]) && go(i + 1, [...used, j])); return d.length >= t.length && go(0, []); };
+  const R = rng(77), set = () => ({ w: 40 + 5 * Math.floor(R() * 5), r: 5 + Math.floor(R() * 7), done: true });
+  for (let k = 0; k < 400; k++) { const t = Array.from({ length: 1 + Math.floor(R() * 4) }, set), d = Array.from({ length: t.length + Math.floor(R() * 2) }, set); eq(L.evaluateTarget(t, d).hit, slow(t, d), L.fmtSets(t) + ' by ' + L.fmtSets(d)); }
 });
 test('invariants: held sessions never add a miss; skipped sessions change nothing', () => {
   for (let seed = 1; seed <= 120; seed++) {
