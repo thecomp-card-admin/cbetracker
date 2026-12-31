@@ -651,6 +651,9 @@ test('hitting an old target (an offline phone) never pulls a newer best down; he
   const lift = mkLift('o', 'cable', 3, 50, [10, 10, 10]);
   const best = [{ w: 55, r: 9 }, { w: 50, r: 10 }, { w: 50, r: 10 }], old = [{ w: 55, r: 6 }, { w: 50, r: 10 }, { w: 50, r: 10 }];
   eq(L.bestAfter(best, old.map((x) => ({ ...x, done: true })), 3, 0, old, lift, S), best);
+  const db3 = mkLift('p', 'dumbbell', 3, 50, [12, 12, 12]), D = (w, r) => ({ w, r }), was = [D(50, 20), D(50, 20), D(50, 20)], stale = [D(55, 6), D(50, 12), D(50, 12)];
+  eq(L.bestAfter(was, stale.map((x) => ({ ...x, done: true })), 3, 0, stale, db3, S), was, 'one heavier set, two far worse'); const raised = [D(60, 10), D(60, 10), D(60, 10)];
+  eq(L.bestAfter(raised, stale.map((x) => ({ ...x, done: true })), 3, 0, stale, db3, S), raised, 'sets you raised yourself in Settings');
   const seed = lift.seed.sets, one = (extra, unclean) => L.replayLift(lift, [{ kind: 'session', sessionId: 'a', date: '2026-02-01', ts: 1, unclean, entry: { status: 'done', prescribed: 3, target: old, work: old.map((x) => ({ ...x, done: true })), ...extra } }], S).baseline;
   eq(one({}), old); eq(one({ held: true }), seed); eq(one({}, true), seed);
 });

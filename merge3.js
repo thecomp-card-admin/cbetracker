@@ -37,7 +37,14 @@ export function merge3(base, mine, theirs, key) {
   }
   if (Array.isArray(mine) && Array.isArray(theirs)) {
     const b = Array.isArray(base) ? base : [];
-    if (ROWS.has(key)) return mine.length === theirs.length && mine.length === b.length ? mine.map((x, i) => merge3(b[i], x, theirs[i])) : mine;
+    if (ROWS.has(key)) {
+      if (!b.length && mine.length !== theirs.length) return mine;
+      // A set added at the end on one side: the other side's changes to the sets before it still count.
+      let n = mine.length === b.length ? theirs.length : mine.length;
+      const long = mine.length > theirs.length ? mine : theirs;
+      while (n < long.length && !equal(long[n], b[n])) n += 1;       // taken off on one side, changed on the other: it stays
+      return Array.from({ length: n }, (_, i) => merge3(b[i], mine[i], theirs[i]) ?? mine[i] ?? theirs[i]);
+    }
     const B = byId(b, key), M = byId(mine, key), T = byId(theirs, key);
     if (!B || !M || !T) return mine;
     const moved = !equal([...M.keys()], [...B.keys()]);
@@ -48,12 +55,14 @@ export function merge3(base, mine, theirs, key) {
 }
 
 export const draftDone = (d) => !!d && !!d.lifts && Object.values(d.lifts).some((l) => l && ['work', 'ramp', 'drop'].some((k) => (l[k] || []).some((s) => s && s.done)));
+/** Did both sides change the same thing to something else? */
+export const clash = (base, mine, theirs) => !equal(merge3(base, mine, theirs), merge3(base, theirs, mine));
 /** The unfinished workout. A tab that has nothing ticked never replaces one that has. */
 export function mergeDraft(base, mine, theirs) {
   base = base || null; mine = mine || null; theirs = theirs || null;
   if (equal(theirs, base) || equal(mine, theirs)) return mine;
   if (equal(mine, base)) return theirs;
-  if (!mine) return base && theirs && theirs.id === base.id ? null : theirs;
+  if (!mine) return base && theirs && theirs.id === base.id && !draftDone(theirs) ? null : theirs; // cleared here, ticked there since: it stays
   if (!theirs) return mine;
   if (mine.id === theirs.id) return merge3(base && base.id === mine.id ? base : null, mine, theirs);
   return draftDone(mine) ? mine : theirs;

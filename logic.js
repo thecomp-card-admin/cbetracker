@@ -313,14 +313,16 @@ export function updateBaseline(baseline, workSets, prescribed, offset = 0) {
 
 /**
  * A target you hit is your new best, also when it scores a little lower than the old one: 205 × 8 scores under 200 × 10,
- * and without this the same target came back forever. Only for the target your best asks for, or one with more weight on
- * it: an old target (say from a phone that was offline) never pulls a newer best down.
+ * and without this the same target came back forever. Only for the target your best asks for, or a real step up from it
+ * (each set heavier, or the same weight for at least as many reps): an old target, say from a phone that was offline,
+ * never pulls a newer best down.
  */
 export function bestAfter(baseline, work, prescribed, offset, target, lift, settings = DEFAULT_SETTINGS) {
   const u = updateBaseline(baseline, work, prescribed, offset);
   if (u.updated || !(target || []).length) return u.baseline;
   const e = evaluateTarget(target, work, offset);
-  if (!e.hit || !(isMoveUp(baseline, e.sets) || fmtSets(heavyFirst(target)) === fmtSets(computeTarget(baseline, lift, settings).sets))) return baseline;
+  const b = heavyFirst(baseline), stepUp = e.hit && e.sets.length === b.length && e.sets.every((s, i) => s.w > b[i].w + EPS || (Math.abs(s.w - b[i].w) < EPS && s.r >= b[i].r));
+  if (!e.hit || !(stepUp || fmtSets(heavyFirst(target)) === fmtSets(computeTarget(baseline, lift, settings).sets))) return baseline;
   return e.sets;
 }
 

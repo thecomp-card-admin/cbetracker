@@ -60,7 +60,10 @@ export function checkBackup(d) {
     if (new Set(days.map((x) => x.id)).size !== days.length) return no('That backup has the same training day twice.');
     for (const k of Object.keys(lifts)) { const e = checkLift(lifts[k], k); if (e) return no(`A lift in that backup is damaged (${(lifts[k] && lifts[k].name) || k}): ${e}.`); }
     for (let i = 0; i < d.sessions.length; i++) { const s = d.sessions[i], e = checkSession(s); if (e) return no(`Session ${i + 1} of ${d.sessions.length} in that backup is damaged${s && okDate(s.date) ? ` (${s.date})` : ''}: ${e}.`); }
-    if (new Set(d.sessions.map((s) => s.id)).size !== d.sessions.length) return no('That backup has the same session twice.');
+    // Before 2.6 a double tap on Save put the same workout in an export twice: it is one workout, so one is kept.
+    const one = new Map();
+    for (const s of d.sessions) { const t = one.get(s.id); if (t && !equal({ ...t, finishedAt: 0 }, { ...s, finishedAt: 0 })) return no(`That backup has the session of ${s.date} twice, with different sets. Close CBE where you made it, open it again and export a new one.`); if (!t) one.set(s.id, s); }
+    if (one.size !== d.sessions.length) d.sessions = [...one.values()];
     for (const e of d.events) {
       if (!isObj(e) || !okId(e.liftId) || !['stepback', 'dismiss', 'rebase'].includes(e.type) || !isNum(e.ts) || !(e.date === undefined || okDate(e.date)) || !(e.id === undefined || okId(e.id))) return no('A plan change (step back, dismissal or new baseline) in that backup is damaged.');
       if (e.type !== 'dismiss' && !okSets(e.sets, 1)) return no('A plan change in that backup has no sets.');

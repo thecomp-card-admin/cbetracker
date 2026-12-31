@@ -81,6 +81,11 @@ const asFile = (d) => ({ app: 'cbe-tracker', schema: 1, exportedAt: new Date().t
     const d = await disk(p); return [d.sessions.length === 8 && doneOf(d.draft, f.routine.days[0].liftIds[0]) === 1, [d.sessions.length, d.draft && d.draft.id]];
   });
 
+  await check('B4d', 'a restore counts the done sets of today\'s workout that the file lacks', async () => {
+    const [, p] = await seeded(), id = await firstLift(p); await p.click('.set.work [data-act=toggle-done]'); await sleep(400); const f = asFile(await disk(p)); await tick(p, id); const n = doneOf((await disk(p)).draft, id) - 1;
+    await p.setInputFiles('#import-file', { name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(f)) }); await p.waitForSelector('#confirm:not([hidden]) h2'); const q = await p.innerText('#confirm'); return [n > 0 && q.includes(`loses ${n} done set`), q.slice(0, 260)];
+  });
+
   // ---- 2. Edit session
   await check('B6', 'typed values survive a tap on a tag, Yes/No or done', async () => {
     const [, p] = await seeded(); await editS(p, 's-6'); await p.fill('[data-es="0"][data-i="0"][data-k=w]', '115'); await p.fill('[data-es-note]', 'typed'); await p.click('[data-act=es-tag][data-t=sleep]'); await p.click('[data-act=es-check][data-k=clean]'); await p.click('[data-act=es-save]'); await sleep(400);
@@ -121,6 +126,10 @@ const asFile = (d) => ({ app: 'cbe-tracker', schema: 1, exportedAt: new Date().t
     await p.evaluate(() => { const t = __t; t.ui.set = { page: 'day', dayId: t.db.draft.dayId }; t.render(); }); await p.click(`[data-act=lift-remove][data-id="${ids[1]}"]`); await sleep(300); await p.click('.tab[data-tab=today]'); await sleep(200);
     const r = await p.evaluate((ids) => ids.slice(0, 2).map((i) => [__t.db.draft.lifts[i] ? __t.db.draft.lifts[i].work.filter((s) => s.done).length : 0, !!document.getElementById(`card-${i}`)]), ids); return [r.every((x) => x[0] > 0 && x[1]), r];
   });
+  await check('B7c', 'a lift deleted by another device during a workout: the app still opens, the sets are saved', async () => {
+    const [, p] = await seeded(), id = await firstLift(p); await tick(p, id); await remote(p, 'delete d.routine.lifts[arg]; d.routine.days.forEach((x) => { x.liftIds = x.liftIds.filter((y) => y !== arg); });', id); await p.reload(); await p.waitForSelector('.finish-bar', { timeout: 4000 }); await p.click('[data-act=finish]'); await p.click('[data-act=save-session]'); await sleep(500);
+    const s = (await disk(p)).sessions.find((x) => !/^s-/.test(x.id)), e = s && s.lifts.find((x) => x.liftId === id); return [!!e && e.status === 'done' && e.work.filter((x) => x.done).length > 0, e];
+  });
   await check('B9', 'clearing a ticked set\'s field never drops the set', async () => {
     const [, p] = await seeded(), id = await firstLift(p); await tick(p); await p.click(`#card-${id} [data-act=expand]`); const n = await p.locator(`#card-${id} .set.work`).count(); for (let i = 0; i < n; i++) { await p.fill(`#card-${id} .set.work[data-i="${i}"] input[data-f=r]`, ''); } await sleep(400);
     await p.evaluate(() => document.querySelector('[data-act=finish]').click()); await p.waitForSelector('[data-act=save-session]'); await p.click('[data-act=save-session]'); await sleep(500); const s = (await disk(p)).sessions.find((x) => !/^s-/.test(x.id)), e = s && s.lifts.find((x) => x.liftId === id); return [!!e && e.status === 'done' && e.work.filter((x) => x.done && x.r > 0).length === n, e ? [e.status, e.work.length] : 'not saved'];
@@ -128,6 +137,20 @@ const asFile = (d) => ({ app: 'cbe-tracker', schema: 1, exportedAt: new Date().t
   await check('D1', 'an idle second tab doesn\'t overwrite the sets ticked in the first', async () => {
     const [c, p] = await seeded(), q = await open(c), id = await firstLift(p); await sleep(300); await p.bringToFront(); await tick(p, id); const was = doneOf((await disk(p)).draft, id);
     await q.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); document.dispatchEvent(new Event('visibilitychange')); }); await sleep(400); return [was > 0 && doneOf((await disk(p)).draft, id) === was, [was, doneOf((await disk(p)).draft, id)]];
+  });
+
+  await check('D2', 'finishing takes in a set ticked in another tab a moment before', async () => {
+    const [c, p] = await seeded(), q = await open(c), ids = await p.evaluate(() => Object.keys(__t.ensureDraft().lifts)); await sleep(300); await tick(p, ids[0]); await p.evaluate(() => document.querySelector('[data-act=finish]').click()); await p.waitForSelector('[data-act=save-session]');
+    await q.evaluate(async (id) => { __t.db.draft.lifts[id].work.forEach((s) => { s.done = true; }); await __t.saveKV('draft'); }, ids[1]); await p.click('[data-act=save-session]'); await sleep(600); const s = (await disk(p)).sessions.find((x) => !/^s-/.test(x.id)), r = s && ids.slice(0, 2).map((i) => s.lifts.find((e) => e.liftId === i).status); return [!!r && r.every((x) => x === 'done'), r];
+  });
+  await check('D3', 'two different workouts in two tabs, both with sets done: neither is lost', async () => {
+    const [c, p] = await seeded(), q = await open(c); await sleep(300); const other = await p.evaluate(() => __t.db.routine.days.find((d) => d.id !== __t.db.draft.dayId).id); await tick(p, await firstLift(p));
+    await q.evaluate(async (other) => { const t = __t; t.db.draft = { ...JSON.parse(JSON.stringify(t.db.draft)), id: 'second', dayId: other, lifts: {} }; t.ensureDraft(); const id = Object.keys(t.db.draft.lifts)[0]; t.db.draft.lifts[id].work.forEach((s) => { s.done = true; }); await t.saveKV('draft'); }, other); await p.close(); await q.reload(); await q.waitForSelector('.finish-bar'); await sleep(300);
+    const seen = []; for (let i = 0; i < 2; i++) { await q.evaluate(() => { document.querySelector('[data-act=finish]').click(); }); await q.waitForSelector('[data-act=save-session]', { timeout: 3000 }); await q.click('[data-act=save-session]'); await sleep(500); await q.click('#sheet [data-act=close-sheet]'); await sleep(500); seen.push((await disk(q)).sessions.length); } return [seen[1] === 10, seen];
+  });
+  await check('T2', 'a save waiting in line and a sync right behind it keep what a second tab saved', async () => {
+    const [c, p] = await seeded(), q = await open(c); await sleep(300); await q.evaluate(async () => { __t.db.settings.barWeight = 33; await __t.store.kvSet('settings', { ...__t.db.settings }); });
+    await p.evaluate(async () => { const t = __t; t.db.settings.bodyweight = 177; const a = t.saveKV('settings'), d = JSON.parse(JSON.stringify({ settings: t.db.settings, routine: t.db.routine, sessions: t.db.sessions, events: t.db.events, meta: t.db.meta })); d.sessions[0].note = 'account'; const b = t.cloudPut(d); await a; await b; }); const d = await disk(p); return [d.settings.barWeight === 33 && d.settings.bodyweight === 177 && d.sessions.some((s) => s.note === 'account'), [d.settings.barWeight, d.settings.bodyweight]];
   });
 
   // ---- 4. "Saved" only when it was

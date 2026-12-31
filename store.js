@@ -1,7 +1,7 @@
 // store.js — IndexedDB persistence: the working copy on this device. The account copy, if you sign in, is cloud.js.
 // Every write that other tabs can also make reads what is saved first and puts the two together in the same transaction
 // (merge3.js). The browser runs those one at a time, so two tabs that save in the same instant both keep their change.
-import { equal, merge3, mergeDraft } from './merge3.js';
+import { clash, draftDone, equal, merge3, mergeDraft } from './merge3.js';
 
 const DB_NAME = 'cbe-tracker';
 const DB_VERSION = 1;
@@ -65,25 +65,38 @@ function together(key, base, mine, disk) {
   if (key === 'draft') return mergeDraft(base, mine, disk);
   return gone(disk) ? mine : merge3(base, mine, disk);               // nothing saved (cleared storage): this tab's copy goes back in
 }
+const ASIDE = 'draftsAside';
+/** Take back an unfinished workout that was put aside, or null. */
+export async function takeAside() {
+  return write('kv', async (t) => {
+    const k = t.objectStore('kv'), list = (await reqP(k.get(ASIDE))) || []; if (!list.length) return null;
+    k.put(list.slice(1), ASIDE); return list[0];
+  });
+}
 /** Save this tab's settings, routine, events, flags or unfinished workout together with what another tab saved. Returns what is saved now. */
 export async function saveShared(key, base, mine) {
   return write('kv', async (t) => {
-    const k = t.objectStore('kv'), out = together(key, base, mine, await reqP(k.get(key)));
+    const k = t.objectStore('kv'), disk = await reqP(k.get(key)), out = together(key, base, mine, disk);
+    // Two different workouts, both with sets ticked: the other tab's is put aside, not dropped.
+    if (key === 'draft' && draftDone(disk) && draftDone(out) && disk.id !== out.id && !equal(disk, base)) k.put([disk, ...((await reqP(k.get(ASIDE))) || []).filter((d) => d.id !== disk.id)].slice(0, 5), ASIDE);
     if (gone(out)) k.delete(key); else k.put(out, key);
     return gone(out) ? null : out;
   });
 }
 
-/** A finished workout: saved once, and its draft goes in the same transaction. If it is already there, nothing is
- *  written and the saved one comes back, unless you chose to replace it. */
-export async function saveNewSession(s, { replace = false } = {}) {
+/** A finished workout: saved once, and its draft goes in the same transaction. { had } = it is already there: nothing is
+ *  written, unless you chose to replace it. { late } = another tab ticked something since `draft` was read: nothing is
+ *  written, take that in first. */
+export async function saveNewSession(s, { replace = false, draft: seen } = {}) {
   return write(['kv', 'sessions'], async (t) => {
     const ss = t.objectStore('sessions'), k = t.objectStore('kv');
     const had = await reqP(ss.get(s.id)), draft = await reqP(k.get('draft'));
-    if (had && !replace) return had;
+    if (seen && draft && draft.id === s.id && !equal(draft, seen)) return { late: true };
+    if (had && !replace) return { had };
     ss.put(s);
     if (draft && draft.id === s.id) k.delete('draft');
-    return null;
+    const aside = await reqP(k.get(ASIDE)); if (aside && aside.some((d) => d.id === s.id)) k.put(aside.filter((d) => d.id !== s.id), ASIDE);
+    return {};
   });
 }
 
@@ -93,7 +106,7 @@ export async function editSession(base, mine) {
     const ss = t.objectStore('sessions'), cur = await reqP(ss.get(mine.id));
     const out = cur ? merge3(base, mine, cur) : mine;
     ss.put(out);
-    return out;
+    return { saved: out, clash: !!cur && clash(base, mine, cur) };
   });
 }
 
@@ -129,10 +142,10 @@ export async function replaceAll(data, { keep = [] } = {}) {
 export async function mergeIn({ sessions = [], gone: removed = [], kv = {}, hist }) {
   return write(['kv', 'sessions'], async (t) => {
     const ss = t.objectStore('sessions'), k = t.objectStore('kv'), out = { sessions: [], kv: {} };
-    const was = await Promise.all(sessions.map((x) => (x.base ? reqP(ss.get(x.mine.id)) : undefined)));
+    const was = await Promise.all(sessions.map((x) => reqP(ss.get(x.mine.id))));
     const del = await Promise.all(removed.map((s) => reqP(ss.get(s.id))));
     const keys = Object.keys(kv), cur = await Promise.all(keys.map((key) => reqP(k.get(key))));
-    sessions.forEach((x, i) => { const v = was[i] ? merge3(x.base, x.mine, was[i]) : x.mine; ss.put(v); out.sessions.push(v); });
+    sessions.forEach((x, i) => { const v = !was[i] ? x.mine : x.base ? merge3(x.base, x.mine, was[i]) : was[i]; /* saved by another tab a moment ago: that one stays, and goes up as its edit */ ss.put(v); out.sessions.push(v); });
     removed.forEach((s, i) => { if (del[i] && equal(del[i], s)) ss.delete(s.id); });
     keys.forEach((key, i) => { const v = together(key, kv[key].base, kv[key].mine, cur[i]); if (!gone(v)) { k.put(v, key); out.kv[key] = v; } });
     if (hist) k.put(hist, 'cloudSync');

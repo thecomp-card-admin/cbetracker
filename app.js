@@ -51,8 +51,8 @@ async function cloudPut(d, { hist, memory, disk } = {}) {
   if (memory) { if (disk) SHARED.forEach((k) => { if (disk[k]) known[k] = rebase(known[k], db[k], disk[k]); }); return true; }
   // Only what this changed is written, on top of what is saved now: another tab's save from a moment ago stays.
   const put = db.sessions.filter((s) => !equal(before.get(s.id), s)).map((s) => ({ base: before.get(s.id), mine: deep(s) })), gone = [...before.values()].filter((s) => !now.has(s.id));
-  const sent = Object.fromEntries(SHARED.map((k) => [k, deep(db[k])]));
   return inLine(async () => {
+    const sent = Object.fromEntries(SHARED.map((k) => [k, deep(db[k])])); // read together with `known`, after the saves before it
     try {
       const got = await store.mergeIn({ sessions: put, gone, kv: Object.fromEntries(SHARED.map((k) => [k, { base: known[k], mine: sent[k] }])), hist });
       SHARED.forEach((k) => { if (got.kv[k]) tookBack(k, sent[k], got.kv[k]); });
@@ -557,7 +557,7 @@ function draftLift(id) {
     return { w: p && p.w !== null && p.w !== undefined && p.w !== '' ? p.w : s.w, r: p && p.r ? p.r : s.r, done: false };
   });
   return {
-    target: deep(P.target.sets), kind: P.target.kind, held: !!lf.hold, skipped: false,
+    name: lf.name, target: deep(P.target.sets), kind: P.target.kind, held: !!lf.hold, skipped: false,
     prescribed: lf.sets,
     ramp: pick(lf.ramp, prev && prev.ramp),
     work: P.target.sets.map((s) => ({ w: s.w, r: s.r, done: false })),
@@ -571,8 +571,19 @@ const draftHasDone = () => draftDone(db.draft);
 const draftDay = () => dayById(db.draft.dayId) || { id: db.draft.dayId, name: db.draft.dayName || 'Workout', liftIds: Object.keys(db.draft.lifts) };
 /** Today's lifts: the day's, plus one that left the day but already has a set done. */
 function draftIds() {
-  const d = db.draft, ids = draftDay().liftIds.filter((id) => d.lifts[id]);
-  return [...ids, ...Object.keys(d.lifts).filter((id) => !ids.includes(id) && liftStarted(d.lifts[id]))];
+  const d = db.draft, has = (id) => d.lifts[id] && lift(id) && A.perLift[id], ids = draftDay().liftIds.filter(has);
+  return [...ids, ...Object.keys(d.lifts).filter((id) => has(id) && !ids.includes(id) && liftStarted(d.lifts[id]))];
+}
+/** Done sets of a lift that is no longer in your plan at all: no card, but they are saved with the workout. */
+const goneLifts = () => Object.keys(db.draft.lifts).filter((id) => !(lift(id) && A.perLift[id]) && liftStarted(db.draft.lifts[id]));
+const draftName = (id) => (lift(id) ? lift(id).name : (db.draft && db.draft.lifts[id] && db.draft.lifts[id].name) || id);
+/** A workout with sets done that another tab's workout pushed aside comes back once nothing else is going on. */
+function fromAside() {
+  store.takeAside().then((d) => {
+    if (!d || db.sessions.some((s) => s.id === d.id)) return;
+    if (draftHasDone()) { inLine(() => store.kvUpdate('draftsAside', (l) => [d, ...(l || [])])); return; }
+    db.draft = d; saveDraftNow(); redrawSoon(); toast('An unfinished workout from another tab is back.', { ms: 5000 });
+  }).catch(() => {});
 }
 const doneSets = (lifts) => JSON.stringify(lifts.map(([id, l]) => [id, ['work', 'ramp', 'drop'].map((k) => (l[k] || []).filter((s) => s.done).map((s) => [num(s.w), num(s.r)]))]).filter((x) => x[1].some((y) => y.length)).sort((a, b) => (a[0] < b[0] ? -1 : 1)));
 function ensureDraft() {
@@ -585,6 +596,7 @@ function ensureDraft() {
   }
   if (!db.draft) {
     db.draft = newDraft(next);
+    fromAside();
     db.draft.auto = true; // picked by the rotation, not by you
     saveDraftNow();
   }
@@ -653,6 +665,7 @@ function todayView() {
   if (L.reviewDue(db.meta, A.firstDate, todayStr(), A.settings.reviewDays)) banners.push(`<div class="banner accent"><span class="ico">📋</span><div class="grow">Your two-week review is ready.</div><button class="btn sm" data-act="tab" data-tab="review">Open</button></div>`);
   if (A.slip.slipping) banners.push(`<div class="banner warn"><span class="ico">⚠</span><div class="grow"><b>Effort slipping.</b> Last 3 sessions average ${f0(A.slip.recent)}, against your norm of ${f0(A.slip.norm)}.</div></div>`);
   if (d.date !== todayStr()) banners.push(`<div class="banner"><span class="ico">🕓</span><div class="grow">This session started ${dLabel(d.date)}. It will be saved on that date.</div><button class="btn sm" data-act="discard-draft">Discard</button></div>`);
+  if (goneLifts().length) banners.push(`<div class="banner"><span class="ico">ℹ</span><div class="grow">${goneLifts().map((id) => esc(draftName(id))).join(', ')} left your plan during this workout. The sets you did are saved with it.</div></div>`);
   const ids = draftIds();
   const cards = ids.map((id) => liftCard(id)).join('') || `<div class="card"><p class="hint">No lifts on this day yet. Add some in Settings → Days &amp; lifts.</p></div>`;
   const streak = CR.streak.weeks >= 2 ? ` · ${CR.streak.weeks}-week streak` : '';
@@ -990,7 +1003,10 @@ async function saveSession() {
   savingSession = true;
   try { await saveSessionOnce(); } finally { savingSession = false; }
 }
-async function saveSessionOnce() {
+async function saveSessionOnce(tries = 0) {
+  clearTimeout(draftTimer);
+  // First take in what another tab ticked in this workout. If this can't be stored, saving the session won't fit either.
+  if (!await saveKV('draft') || !db.draft || !ui.fin) { if (!db.draft) { closeSheet(); render(); } else toast('Not saved. This phone could not store the workout.', { ms: 6000, plain: true }); return; }
   const d = db.draft;
   const f = ui.fin;
   const day = draftDay();
@@ -1001,7 +1017,7 @@ async function saveSessionOnce() {
     const work = clean(dl.work);
     const status = dl.skipped || !work.some((s) => s.done) ? 'skipped' : 'done';
     lifts.push({
-      liftId: id, name: liftName(id), status, held: !!dl.held, target: deep(dl.target), prescribed: dl.prescribed,
+      liftId: id, name: draftName(id), status, held: !!dl.held, target: deep(dl.target), prescribed: dl.prescribed,
       work: status === 'done' ? work : [], ramp: clean(dl.ramp), drop: clean(dl.drop),
     });
   }
@@ -1010,10 +1026,12 @@ async function saveSessionOnce() {
     bw: bwNow(), tags: f.tags.slice(), note: f.note.trim(), cleanGate: true,
     effort: { clean: !!f.clean, nearFailure: !!f.nearFailure, attempted: !!f.attempted }, lifts,
   };
-  clearTimeout(draftTimer);
   let had;
   try {
-    had = await inLine(() => store.saveNewSession(session));
+    const r = await inLine(() => store.saveNewSession(session, { draft: known.draft }));
+    if (r.late && tries < 5) return saveSessionOnce(tries + 1);
+    if (r.late) throw new Error('another tab keeps changing this workout. Close it and try again');
+    had = r.had || null;
     if (had && !sameWorkout(had, session)) {
       const mine = await confirmSheet('Already saved', 'This workout was saved in another tab, with other sets or answers. Keep that one, or replace it with what you see here?', 'Replace');
       if (mine) { await inLine(() => store.saveNewSession(session, { replace: true })); had = null; }
@@ -1864,7 +1882,7 @@ function goingText(g, sets) {
   const less = [[g.sessions.less, 'session'], [g.lifts.less, 'lift'], [g.events.less, 'plan change']], other = [[g.sessions.other, 'session'], [g.lifts.other, 'lift'], [g.events.other, 'plan change']];
   const list = (a) => { const x = a.filter(([n]) => n).map(([n, w]) => plural(n, w)); return x.length > 1 ? `${x.slice(0, -1).join(', ')} and ${x[x.length - 1]}` : x[0] || ''; };
   const goes = list(less), changes = list(other);
-  return [goes ? `Not in the file, so deleted here: ${goes}.` : 'Nothing you have now would be deleted.', changes ? `Changed to the file's version: ${changes}.` : '', sets ? `The workout in progress goes too (${plural(sets, 'set')} done).` : ''].filter(Boolean).join(' ');
+  return [goes ? `Not in the file, so deleted here: ${goes}.` : 'Nothing you have now would be deleted.', changes ? `Changed to the file's version: ${changes}.` : '', sets ? `The workout in progress loses ${plural(sets, 'done set')}.` : ''].filter(Boolean).join(' ');
 }
 async function importBackup(file) {
   let data;
@@ -1875,7 +1893,8 @@ async function importBackup(file) {
   // Counted on what is really saved, and counted again after your answer in case another tab or a sync added something.
   const count = async () => {
     await inLine(() => {}); const now = await store.loadAll(), d = now.draft, g = wouldGo(now, data);
-    const sets = d && !(data.draft && data.draft.id === d.id) ? Object.values(d.lifts || {}).reduce((n, l) => n + ['work', 'ramp', 'drop'].reduce((m, k) => m + (l[k] || []).filter((s) => s.done).length, 0), 0) : 0;
+    const f = data.draft && d && data.draft.id === d.id ? data.draft.lifts : {};      // the same workout in the file: only what it lacks counts
+    const sets = d ? Object.entries(d.lifts || {}).reduce((n, [id, l]) => n + ['work', 'ramp', 'drop'].reduce((m, k) => m + (l[k] || []).filter((s, i) => s.done && !equal(s, f[id] && f[id][k] && f[id][k][i])).length, 0), 0) : 0;
     return { g, sets, now };
   };
   let seen = await count();
@@ -2063,7 +2082,7 @@ const ACT = {
   finish() {
     if (!draftHasDone() || !Object.values(db.draft.lifts).some((dl) => !dl.skipped && workDone(dl))) { toast('Mark at least one working set done first'); return; }
     const hole = Object.entries(db.draft.lifts).find(([, dl]) => ['work', 'ramp', 'drop'].some((k) => dl[k].some((x) => x.done && (num(x.w) === null || !(num(x.r) > 0)))));
-    if (hole) { ui.open = { ...(ui.open || {}), [hole[0]]: true }; render(); const el = document.getElementById(`card-${hole[0]}`); if (el) el.scrollIntoView({ block: 'center' }); toast(`${liftName(hole[0])}: a ticked set has no weight or reps. Fill it in, or untick it.`, { ms: 6000 }); return; }
+    if (hole) { ui.open = { ...(ui.open || {}), [hole[0]]: true }; render(); const el = document.getElementById(`card-${hole[0]}`); if (el) el.scrollIntoView({ block: 'center' }); toast(`${draftName(hole[0])}: a ticked set has no weight or reps. Fill it in, or untick it.`, { ms: 6000 }); return; }
     const all = everyTargetHit();
     ui.fin = { clean: false, nearFailure: false, attempted: all, prefilled: all, tags: [], note: '' };
     openSheet(finishHTML(), 'finish');
@@ -2228,12 +2247,12 @@ async function saveEditedSession() {
   s.note = String(s.note || '').trim();
   if (!s.note && !ui.editBase.note) s.note = ui.editBase.note;
   savingEdit = true;
-  let saved;
-  try { saved = await inLine(() => store.editSession(ui.editBase, s)); }
+  let saved, both = false;
+  try { saved = await inLine(() => store.editSession(ui.editBase, s)); both = saved.clash; saved = saved.saved; }
   catch (err) { toast(`Not saved: ${err.message || err}. Your changes are still here.`, { ms: 6000, plain: true }); return; }
   finally { savingEdit = false; }
   keepSession(saved); recompute(); deskCall('refreshEvent', db, A, saved);
-  closeSheet(); render(); toast(equal(saved, s) ? 'Session updated. Everything after it recalculated.' : 'Session updated. A correction from another device was kept too.');
+  closeSheet(); render(); toast(both ? 'Session updated. Another device had changed the same thing: yours was kept.' : equal(saved, s) ? 'Session updated. Everything after it recalculated.' : 'Session updated. A correction from another device was kept too.');
 }
 
 // ================================================================ input + change handlers

@@ -41,6 +41,12 @@ test('unfinished workout: ticks from both tabs, and a tab with nothing ticked ne
   eq(mergeDraft(null, D('2', []), D('1', [1])).id, '1'); eq(mergeDraft(b, b, D('1', [1])).lifts.x.work[0].done, true); eq(mergeDraft(b, b, null), null); eq(mergeDraft(b, null, b), null); eq(mergeDraft(b, D('2', [1]), b).id, '2');
 });
 
+test('a set added on one side keeps a weight corrected on the other; cleared here but ticked there stays', () => {
+  const W = (...r) => ({ work: r.map((x) => ({ w: x, r: 10, done: true })) }), b = W(100, 100);
+  eq(merge3(b, W(100, 100, 90), W(120, 100)), W(120, 100, 90)); eq(merge3(b, W(120, 100), W(100, 100, 90)), W(120, 100, 90)); eq(merge3(b, W(100), W(120, 100)), W(120)); eq(merge3(b, W(100), W(100, 130)), W(100, 130)); eq(merge3(W(100, 100, 90), W(100, 100), W(100, 100, 90)), W(100, 100));
+  eq(mergeDraft(D('1', []), null, D('1', [1])).lifts.x.work[0].done, true);
+});
+
 // A backup as each version since 1.2 wrote it: older ones have no cleanGate, no stack on a lift and no bar weight.
 const made = (tpl, v12) => {
   const routine = routineFromTemplate(tpl); Object.values(routine.lifts).forEach((l) => { l.seed = { sets: Array.from({ length: l.sets }, () => ({ w: 50, r: l.reps })), bw: null, date: '2026-10-01' }; if (v12) delete l.stack; });
@@ -56,6 +62,10 @@ test('take any one part out of a real backup: refused, or still readable to the 
     if (o[k] && typeof o[k] === 'object') walk(o[k], [...at, k]);
   });
   walk(f, []); ok(refused > 150 && kept > 50, `${refused} refused, ${kept} kept`);
+});
+test('a workout that 2.5 exported twice after a double tap counts once; two different ones are refused', () => {
+  const f = made('ppl'); f.sessions.push({ ...deep(f.sessions[5]), finishedAt: 9999 }); ok(checkBackup(f).ok); eq(f.sessions.length, 6);
+  f.sessions.push({ ...deep(f.sessions[5]), note: 'x' }); const c = checkBackup(f); ok(!c.ok && /twice/.test(c.error)); eq(f.sessions.length, 7);
 });
 test('ids that would end up in the page as code are refused', () => { const f = made('ppl'); f.sessions[0].id = '"><img src=x>'; ok(!checkBackup(f).ok); const g = made('ppl'); g.routine.days[0].id = 'a b'; ok(!checkBackup(g).ok); });
 test('counts what would go and what would change', () => {
