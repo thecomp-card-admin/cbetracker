@@ -66,11 +66,12 @@ function together(key, base, mine, disk) {
   return gone(disk) ? mine : merge3(base, mine, disk);               // nothing saved (cleared storage): this tab's copy goes back in
 }
 const ASIDE = 'draftsAside';
-/** Take back an unfinished workout that was put aside, or null. */
+/** Make a workout that was put aside the current one, unless one with sets done is going on. In one transaction, so it is
+ *  always stored somewhere. Returns it, or null. */
 export async function takeAside() {
   return write('kv', async (t) => {
-    const k = t.objectStore('kv'), list = (await reqP(k.get(ASIDE))) || []; if (!list.length) return null;
-    k.put(list.slice(1), ASIDE); return list[0];
+    const k = t.objectStore('kv'), list = (await reqP(k.get(ASIDE))) || []; if (!list.length || draftDone(await reqP(k.get('draft')))) return null;
+    k.put(list[0], 'draft'); k.put(list.slice(1), ASIDE); return list[0];
   });
 }
 /** Save this tab's settings, routine, events, flags or unfinished workout together with what another tab saved. Returns what is saved now. */
@@ -78,7 +79,7 @@ export async function saveShared(key, base, mine) {
   return write('kv', async (t) => {
     const k = t.objectStore('kv'), disk = await reqP(k.get(key)), out = together(key, base, mine, disk);
     // Two different workouts, both with sets ticked: the other tab's is put aside, not dropped.
-    if (key === 'draft' && draftDone(disk) && draftDone(out) && disk.id !== out.id && !equal(disk, base)) k.put([disk, ...((await reqP(k.get(ASIDE))) || []).filter((d) => d.id !== disk.id)].slice(0, 5), ASIDE);
+    if (key === 'draft' && draftDone(disk) && draftDone(out) && disk.id !== out.id && !equal(disk, base)) k.put([disk, ...((await reqP(k.get(ASIDE))) || []).filter((d) => d.id !== disk.id)], ASIDE);
     if (gone(out)) k.delete(key); else k.put(out, key);
     return gone(out) ? null : out;
   });
@@ -95,7 +96,7 @@ export async function saveNewSession(s, { replace = false, draft: seen } = {}) {
     if (had && !replace) return { had };
     ss.put(s);
     if (draft && draft.id === s.id) k.delete('draft');
-    const aside = await reqP(k.get(ASIDE)); if (aside && aside.some((d) => d.id === s.id)) k.put(aside.filter((d) => d.id !== s.id), ASIDE);
+    const aside = await reqP(k.get(ASIDE)); if (aside && aside.some((d) => equal(d, seen))) k.put(aside.filter((d) => !equal(d, seen)), ASIDE); // one with other sets stays, and comes back
     return {};
   });
 }

@@ -42,7 +42,7 @@ export function merge3(base, mine, theirs, key) {
       // A set added at the end on one side: the other side's changes to the sets before it still count.
       let n = mine.length === b.length ? theirs.length : mine.length;
       const long = mine.length > theirs.length ? mine : theirs;
-      while (n < long.length && !equal(long[n], b[n])) n += 1;       // taken off on one side, changed on the other: it stays
+      for (let i = long.length - 1; i >= n; i--) if (!equal(long[i], b[i])) n = i + 1; // taken off on one side, changed on the other: it stays
       return Array.from({ length: n }, (_, i) => merge3(b[i], mine[i], theirs[i]) ?? mine[i] ?? theirs[i]);
     }
     const B = byId(b, key), M = byId(mine, key), T = byId(theirs, key);

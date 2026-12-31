@@ -579,18 +579,22 @@ const goneLifts = () => Object.keys(db.draft.lifts).filter((id) => !(lift(id) &&
 const draftName = (id) => (lift(id) ? lift(id).name : (db.draft && db.draft.lifts[id] && db.draft.lifts[id].name) || id);
 /** A workout with sets done that another tab's workout pushed aside comes back once nothing else is going on. */
 function fromAside() {
-  store.takeAside().then((d) => {
-    if (!d || db.sessions.some((s) => s.id === d.id)) return;
-    if (draftHasDone()) { inLine(() => store.kvUpdate('draftsAside', (l) => [d, ...(l || [])])); return; }
-    db.draft = d; saveDraftNow(); redrawSoon(); toast('An unfinished workout from another tab is back.', { ms: 5000 });
+  inLine(() => store.takeAside()).then((d) => {
+    if (!d) return;
+    if (draftHasDone()) { known.draft = null; saveDraftNow(); return; } // you started ticking meanwhile: the save puts it aside again
+    db.draft = deep(d); known.draft = deep(d);
+    const s = db.sessions.find((x) => x.id === d.id);
+    if (!s || !sameDone(s, d)) toast('An unfinished workout from another tab is back.', { ms: 5000 });
+    redrawSoon();
   }).catch(() => {});
 }
+const sameDone = (s, d) => doneSets(Object.entries(d.lifts)) === doneSets(s.lifts.map((e) => [e.liftId, e]));
 const doneSets = (lifts) => JSON.stringify(lifts.map(([id, l]) => [id, ['work', 'ramp', 'drop'].map((k) => (l[k] || []).filter((s) => s.done).map((s) => [num(s.w), num(s.r)]))]).filter((x) => x[1].some((y) => y.length)).sort((a, b) => (a[0] < b[0] ? -1 : 1)));
 function ensureDraft() {
   const last = lastSession(), next = L.nextDayId(rotation(), last ? last.dayId : null), d = db.draft;
   if (d) {
     const saved = db.sessions.find((s) => s.id === d.id);
-    if (saved && (!draftHasDone() || doneSets(Object.entries(d.lifts)) === doneSets(saved.lifts.map((e) => [e.liftId, e])))) db.draft = null; // already saved
+    if (saved && (!draftHasDone() || sameDone(saved, d))) db.draft = null; // already saved
     else if (!draftHasDone() && (d.date !== todayStr() || !dayById(d.dayId) || (d.auto && d.dayId !== next))) db.draft = null; // untouched: today, and the day that is up
     else if (dayById(d.dayId)) d.dayName = dayById(d.dayId).name;
   }
@@ -980,11 +984,12 @@ function finishHTML() {
   const f = ui.fin;
   const d = db.draft;
   const ids = draftIds();
-  const willSkip = ids.filter((id) => d.lifts[id].skipped || !workDone(d.lifts[id]));
+  const didSkip = ids.filter((id) => d.lifts[id].skipped && workDone(d.lifts[id])), willSkip = ids.filter((id) => !workDone(d.lifts[id]));
   const partial = ids.filter((id) => !d.lifts[id].skipped && workDone(d.lifts[id]) && d.lifts[id].work.filter((s) => s.done).length < d.lifts[id].prescribed);
   const check = (k, text, sub = '') => `<button class="check ${f[k] ? 'on' : ''}" data-act="fin-check" data-k="${k}" aria-pressed="${!!f[k]}">
       <span class="box">✓</span><span>${text}${sub ? `<span class="hint small" style="display:block">${sub}</span>` : ''}</span><span class="yn">${f[k] ? 'Yes' : 'No'}</span></button>`;
   return `<div class="sheet-h"><h2>Finish session</h2><button class="btn sm ghost" data-act="close-sheet">Cancel</button></div>
+    ${didSkip.length ? `<div class="banner"><span class="ico">ℹ</span><div class="grow">${didSkip.map((id) => esc(liftName(id))).join(', ')}: skipped, so not scored. The sets you ticked stay in the record.</div></div>` : ''}
     ${willSkip.length ? `<div class="banner"><span class="ico">ℹ</span><div class="grow">No sets logged for ${willSkip.map((id) => esc(liftName(id))).join(', ')}. They'll be saved as skipped: no score, no miss.</div></div>` : ''}
     ${partial.length ? `<div class="banner warn"><span class="ico">⚠</span><div class="grow">Missing sets on ${partial.map((id) => esc(liftName(id))).join(', ')} count as 0 in the lift score.</div></div>` : ''}
     <h3>Effort: the part the box score can't see</h3>
@@ -1018,7 +1023,7 @@ async function saveSessionOnce(tries = 0) {
     const status = dl.skipped || !work.some((s) => s.done) ? 'skipped' : 'done';
     lifts.push({
       liftId: id, name: draftName(id), status, held: !!dl.held, target: deep(dl.target), prescribed: dl.prescribed,
-      work: status === 'done' ? work : [], ramp: clean(dl.ramp), drop: clean(dl.drop),
+      work: work.some((s) => s.done) ? work : [], ramp: clean(dl.ramp), drop: clean(dl.drop),
     });
   }
   const session = {

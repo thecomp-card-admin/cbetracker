@@ -44,6 +44,7 @@ test('unfinished workout: ticks from both tabs, and a tab with nothing ticked ne
 test('a set added on one side keeps a weight corrected on the other; cleared here but ticked there stays', () => {
   const W = (...r) => ({ work: r.map((x) => ({ w: x, r: 10, done: true })) }), b = W(100, 100);
   eq(merge3(b, W(100, 100, 90), W(120, 100)), W(120, 100, 90)); eq(merge3(b, W(120, 100), W(100, 100, 90)), W(120, 100, 90)); eq(merge3(b, W(100), W(120, 100)), W(120)); eq(merge3(b, W(100), W(100, 130)), W(100, 130)); eq(merge3(W(100, 100, 90), W(100, 100), W(100, 100, 90)), W(100, 100));
+  eq(merge3(W(1, 2, 3), W(1), W(1, 2, 9)), W(1, 2, 9), 'a changed set after an unchanged one'); eq(merge3(W(1, 2, 3), W(1, 2, 9), W(1)), W(1, 2, 9));
   eq(mergeDraft(D('1', []), null, D('1', [1])).lifts.x.work[0].done, true);
 });
 
