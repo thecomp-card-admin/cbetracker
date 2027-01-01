@@ -58,6 +58,17 @@ function data(marked) {
     await shot(p, `reps-first-${scheme}`);
     if (scheme === 'light') { await p.click('#card-pull [data-act=sb-dismiss]'); await sleep(400); ok('Keep brings the 12 reps back', await target(p) === '20 × 12/12', await target(p)); }
   }
+  // ---- a set left out is not lowered, and at the lightest weight the reps you did are asked
+  {
+    const d = data(true); Object.assign(d.routine.lifts.pull, { sets: 3, seed: { sets: [1, 2, 3].map(() => ({ w: 100, r: 10 })), bw: 180, date: iso(-30) } });
+    d.sessions.forEach((s) => { const e = s.lifts[0]; e.prescribed = 3; e.target = [1, 2, 3].map(() => ({ w: 102.5, r: 10 })); e.work = e.target.map((x, i) => ({ ...x, done: i < 2 })); });
+    const p = await open(d), card = await p.innerText('#card-pull');
+    ok('a third set left out twice: same target, no back-off on the card', await target(p) === '102.5 × 10/10/10' && !/Backed off|Keep/.test(card), [await target(p), card]);
+    const u = data(true), t = [8, 7, 7].map((r) => ({ w: 0, r })); Object.assign(u.routine.lifts.pull, { equipment: 'bodyweight', bodyweight: true, name: 'Made-up pull-up', sets: 3, repMin: 6, repMax: 10, increment: 5, ramp: [], seed: { sets: [8, 7, 6].map((r) => ({ w: 0, r })), bw: 180, date: iso(-30) } });
+    u.sessions.forEach((s) => { const e = s.lifts[0]; e.prescribed = 3; e.target = t; e.work = [8, 5, 3].map((r) => ({ w: 0, r, done: true })); });
+    const q = await open(u), txt = await q.innerText('#card-pull'), low = await q.evaluate(() => __t.A.perLift.pull.target.sets.map((s) => s.r).join('/'));
+    ok('bodyweight only: the target goes to the reps done, and the card says so', low === '8/5/3' && /Backed off/.test(txt), [low, txt]); await shot(q, 'lightest');
+  }
   // ---- keep the weight
   {
     const p = await open(data(true)); await p.click('#card-pull [data-act=sb-dismiss]'); await sleep(400); const d = await disk(p), txt = await p.innerText('#card-pull');

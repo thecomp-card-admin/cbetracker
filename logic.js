@@ -254,9 +254,10 @@ export function bigStepOk(set, nw, lift, settings, reps) {
  * lift: { equipment, sets, repMin, repMax, increment }
  * stay: true = reps may go up, no weight does (afterMiss).
  * old: true for a session saved before v2.7: what its best asked for then (kind 'catchup' only exists there).
+ * cuts: weights where a back-off took reps off (replayLift). At the lightest one of all the climb goes on from there, also under 6.
  * Returns { sets: [{w,r}] (heaviest first), kind: 'rep'|'moveup'|'catchup' }.
  */
-export function computeTarget(baseline, lift, settings = DEFAULT_SETTINGS, { stay = false, old = false } = {}) {
+export function computeTarget(baseline, lift, settings = DEFAULT_SETTINGS, { stay = false, old = false, cuts = [] } = {}) {
   const n = lift.sets;
   const { repMin, repMax } = lift;
   const stack = stackFor(lift, settings);
@@ -296,7 +297,8 @@ export function computeTarget(baseline, lift, settings = DEFAULT_SETTINGS, { sta
       kind = 'moveup';
     } else rep(atTop && waits ? i : furthestBelow(sets, repMax));
   }
-  sets = sets.map((s) => ({ w: s.w, r: Math.max(s.r, floor) }));
+  const lowest = (w) => cuts.some((c) => Math.abs(c.w - w) < EPS) && stepWeight(w, lift, settings, -1) === null;
+  sets = sets.map((s) => ({ w: s.w, r: lowest(s.w) ? s.r : Math.max(s.r, floor) }));
   return { sets: heavyFirst(sets), kind };
 }
 
@@ -304,10 +306,10 @@ export function computeTarget(baseline, lift, settings = DEFAULT_SETTINGS, { sta
  * The target after one miss: the same one again. If what you lifted instead became your new best, one step above that,
  * but no set goes to a weight above both the one you missed and the one you lifted.
  */
-function afterMiss(miss, baseline, lift, settings) {
-  const next = computeTarget(baseline, lift, settings), t = heavyFirst(miss.target), d = heavyFirst((miss.work || []).filter(isDone));
+function afterMiss(miss, baseline, lift, settings, cuts) {
+  const next = computeTarget(baseline, lift, settings, { cuts }), t = heavyFirst(miss.target), d = heavyFirst((miss.work || []).filter(isDone));
   const top = (i) => Math.max(t[i] ? t[i].w : -1, d[i] ? d[i].w : -1);
-  return next.sets.some((s, i) => s.w > top(i) + EPS) ? computeTarget(baseline, lift, settings, { stay: true }) : next;
+  return next.sets.some((s, i) => s.w > top(i) + EPS) ? computeTarget(baseline, lift, settings, { stay: true, cuts }) : next;
 }
 
 /**
@@ -322,28 +324,33 @@ export function countedRamp(ramp, target) {
 /**
  * Two missed sessions in a row: the sets that missed both times go 5 to 10% lighter, at least one real step
  * (if no set missed twice, the ones that missed last time do). How far depends on what you did in those two sessions.
- * misses: the two sessions, oldest first: [{ target, work, offset }]. A target set you did is never lowered, whatever else you left out.
- * Two exceptions. A set never goes below a weight it was lifted at for all the reps asked in one of those sessions.
- * And where the next weight down is more than 10% lighter, the reps go down first, once: cut = [{ w, r }], the weights where they already did and the reps asked then.
- * Returns { sets, drops: [{ from: {w,r}, to: {w,r} }] }.
+ * misses: the two sessions, oldest first: [{ target, work, offset }]. A target set you did is never lowered, whatever else you left out,
+ * and neither is one you didn't try. So there can be nothing to lower: drops is empty then.
+ * Three exceptions. A set never goes below a weight that it, or a set done after it, was lifted at for all the reps asked of it in one of
+ * those sessions, once: kept = [{ w }], the weights where that already held a set up.
+ * Where the next weight down is more than 10% lighter, the reps go down first, once: cut = [{ w, r }], the weights where they already did and the reps asked then.
+ * And where nothing lighter exists, only the reps go down.
+ * Returns { sets, drops: [{ from: {w,r}, to: {w,r} }], held: [{ w, r }] }. held: the targets that went less far down than the normal 5 to 10% because of a weight you did.
  */
-export function backOff(misses, lift, settings = DEFAULT_SETTINGS, cut = []) {
-  const M = misses.map((m) => ({ ...pairTries(heavyFirst(m.target), heavyFirst((m.work || []).filter(isDone)), m.offset || 0), o: m.offset || 0 }));
+export function backOff(misses, lift, settings = DEFAULT_SETTINGS, cut = [], kept = []) {
+  const inOrder = (work) => (work || []).filter(isDone).map((s, n) => ({ w: Number(s.w), r: Number(s.r), n })); // n: when it was done
+  const M = misses.map((m) => { const done = inOrder(m.work); return { ...pairTries(heavyFirst(m.target), done.slice().sort((a, b) => b.w - a.w || b.r - a.r), m.offset || 0), done, o: m.offset || 0 }; });
   const last = M[M.length - 1], o = last.o;
   const short = (m, i) => !!m.t[i] && !m.hit[i];
-  // The target can change between the two: a set that missed goes with one that missed at the same weight before, else with the one in the same place.
+  // The target can change between the two: a set that missed goes with one that missed at the same weight before (itself, if it can), else with the one in the same place.
   for (const m of M.slice(0, -1)) {
     const left = m.t.map((_, i) => i).filter((i) => short(m, i)), to = last.t.map(() => -1);
-    for (const same of [true, false]) last.t.forEach((t, i) => {
-      const k = to[i] < 0 && short(last, i) ? left.findIndex((j) => (same ? Math.abs(m.t[j].w - t.w) < EPS : j === i)) : -1;
+    for (const [same, place] of [[true, true], [true, false], [false, true]]) last.t.forEach((t, i) => {
+      const k = to[i] < 0 && short(last, i) ? left.findIndex((j) => (!same || Math.abs(m.t[j].w - t.w) < EPS) && (!place || j === i)) : -1;
       if (k >= 0) [to[i]] = left.splice(k, 1);
     });
     m.twice = to.map((j) => j >= 0);
     m.d = to.map((j, i) => m.d[j >= 0 ? j : i]);
   }
-  let missed = last.t.map((_, i) => M.every((m) => (m === last ? short(m, i) : m.twice[i])));
-  if (!missed.some(Boolean)) missed = last.t.map((_, i) => short(last, i));
-  const drops = [];
+  const twice = last.t.map((_, i) => M.every((m) => (m === last ? short(m, i) : m.twice[i])));
+  // A set with nothing logged wasn't too heavy: it only goes down if it was tried in one of the two.
+  const missed = twice.some(Boolean) ? twice.map((x, i) => x && M.some((m) => !!m.d[i])) : last.t.map((_, i) => short(last, i) && !!last.d[i]);
+  const drops = [], held = [];
   const sets = last.t.map((t, i) => {
     if (!missed[i]) return { w: t.w, r: t.r };
     const load = t.w + o, lo = load * (1 - settings.backOffMax / 100), hi = load * (1 - settings.backOffMin / 100);
@@ -353,29 +360,32 @@ export function backOff(misses, lift, settings = DEFAULT_SETTINGS, cut = []) {
     const repsAt = (w) => (est > 0 && w + o > 0 ? Math.floor(30 * (est / (w + o) - 1) + 1e-6) : lift.repMin);
     // The most reps logged at this weight, 0 if it wasn't tried: never an estimate.
     const fewer = Math.min(t.r - 1, Math.max(0, ...M.map((m) => (m.d[i] && Math.abs(m.d[i].w - t.w) < EPS ? m.d[i].r : 0))));
-    // The heaviest lighter weight this set was done at for all its reps.
-    const own = heavyFirst(M.map((m) => m.d[i]).filter((d) => d && d.w < t.w - EPS && d.r >= t.r))[0];
+    // The heaviest lighter weight done for all the reps asked here: by this set itself, and by it or any set after it (that one counts once per weight).
+    const best = (sets) => heavyFirst(sets.filter((d) => d && d.w < t.w - EPS && d.r >= t.r))[0];
+    const own = best(M.map((m) => m.d[i])), did = kept.some((k) => Math.abs(k.w - t.w) < EPS) ? null : best(M.flatMap((m) => (m.d[i] ? m.done.filter((s) => s.n >= m.d[i].n) : [])));
     let to;
     if (one !== null && one + o < lo - EPS && fewer >= low && !cut.some((c) => Math.abs(c.w - t.w) < EPS)) to = { w: t.w, r: fewer };
-    else if (one === null) to = { w: t.w, r: Math.max(1, Math.floor(t.r * (1 - settings.backOffMax / 100))) }; // nothing lighter: fewer reps
+    else if (one === null) to = { w: t.w, r: fewer > 0 ? fewer : Math.max(1, Math.floor(t.r * (1 - settings.backOffMax / 100))) }; // nothing lighter: the reps you did
     else {
       let w = null;
       for (let x = one; x !== null && x + o >= lo - EPS; x = stepWeight(x, lift, settings, -1)) {
         if (x + o <= hi + EPS && (w === null || Math.abs(x + o - want) < Math.abs(w + o - want) - EPS)) w = x;
       }
+      let same = own; // the set whose reps are asked if it comes out at that weight
       const big = w === null; // no real weight 5 to 10% down: one step, however big
       if (big) w = one;
-      if (own && w < own.w - EPS) {
+      if (did && w < did.w - EPS) {
+        held.push({ w: t.w, r: t.r }); same = did;
         w = one;
-        for (let x = one; x !== null && x >= own.w - EPS; x = stepWeight(x, lift, settings, -1)) w = x; // the lightest real weight that isn't below it
+        for (let x = one; x !== null && x >= did.w - EPS; x = stepWeight(x, lift, settings, -1)) w = x; // the lightest real weight that isn't below it
       }
-      to = own && Math.abs(w - own.w) < EPS ? { w, r: Math.min(own.r, Math.max(lift.repMax, t.r)) }
+      to = same && Math.abs(w - same.w) < EPS ? { w, r: Math.min(same.r, Math.max(lift.repMax, t.r)) }
         : { w, r: Math.max(low, Math.min(repsAt(w), big && w + o < lo ? lift.repMax + settings.bigStepReps : lift.repMin)) };
     }
     drops.push({ from: { w: t.w, r: t.r }, to });
     return to;
   });
-  return { sets: heavyFirst(sets), drops };
+  return { sets: heavyFirst(sets), drops, held };
 }
 
 /** Pair each target set with its own done set (heavier counts if its Epley is at least as high). owner[j] = the target set that done set j stands for, or -1. */
@@ -636,14 +646,16 @@ export function replayLift(lift, items, settings = DEFAULT_SETTINGS) {
   let missRun = [];         // misses in a row since: two and the lift backs off
   let fixed = null;         // a target that repeats until it is hit: a back-off, or the old one after "Keep the weight"
   let cuts = [];            // weights where a back-off took reps off, [{ w, r: asked then }]: the next one there takes weight
+  let kept = [];            // weights where a weight you did held a back-off up, [{ w, r: asked then, n: sets asked that much }]: the next one there is the normal 5 to 10%
+  const atLeast = (sets, k) => sets.filter((s) => s.w > k.w + EPS || (Math.abs(s.w - k.w) < EPS && s.r >= k.r)).length;
   let steppedBack = false;
   const timeline = [];
   for (const it of items) {
     if (it.kind === 'event') {
-      if (it.type === 'stepback' || it.type === 'rebase') { baseline = heavyFirst(it.sets); streak = []; steppedBack = it.type === 'stepback'; fixed = null; cuts = []; }
+      if (it.type === 'stepback' || it.type === 'rebase') { baseline = heavyFirst(it.sets); streak = []; steppedBack = it.type === 'stepback'; fixed = null; cuts = []; kept = []; }
       else if (it.type === 'dismiss') {
         streak = [];
-        if (fixed && fixed.off) { baseline = fixed.off.before; cuts = fixed.off.cuts; fixed = { sets: fixed.off.missed, kind: fixed.off.prev ? 'stepback' : 'rep', off: fixed.off.prev }; } // keep the weight; if that one was lowered too, it still is
+        if (fixed && fixed.off) { baseline = fixed.off.before; cuts = fixed.off.cuts; kept = fixed.off.kept; fixed = { sets: fixed.off.missed, kind: fixed.off.prev ? 'stepback' : 'rep', off: fixed.off.prev }; } // keep the weight; if that one was lowered too, it still is
       }
       missRun = [];
       continue;
@@ -670,17 +682,21 @@ export function replayLift(lift, items, settings = DEFAULT_SETTINGS) {
     if (hit) {
       streak = []; missRun = []; fixed = null;
       cuts = cuts.filter((c) => asked.some((s) => Math.abs(s.w - c.w) < EPS && s.r < c.r)); // back at the old reps, or off that weight: done with
+      kept = kept.filter((k) => atLeast(asked, k) < Math.min(k.n, asked.length)); // back at what was asked then: done with. Being off that weight isn't enough: this back-off always leaves it
     }
     else if (missed && !it.marked) streak.push({ sessionId: it.sessionId, date: it.date, tags: it.tags || [] });
     else if (missed) {
       streak = [];
       missRun.push({ target: asked, work, offset, date: it.date, tags: it.tags || [] });
       if (missRun.length >= settings.missesForBackOff && asked.length) {
-        const b = backOff(missRun, lift, settings, cuts);
-        fixed = { sets: b.sets, kind: 'stepback', off: { prev: lowered ? fixed.off : null, cuts, before: baseline, missed: heavyFirst(asked), drops: b.drops, misses: missRun.map((m) => ({ date: m.date, tags: m.tags })) } };
-        baseline = b.sets;
-        cuts = [...cuts, ...b.drops.filter((x) => x.from.w === x.to.w).map((x) => x.from)];
-        missRun = [];
+        const two = missRun.slice(-settings.missesForBackOff), b = backOff(two, lift, settings, cuts, kept);
+        if (b.drops.length) { // else there was nothing to lower: the target repeats, and the last miss still counts, so a real one next time makes two
+          fixed = { sets: b.sets, kind: 'stepback', off: { prev: lowered ? fixed.off : null, cuts, kept, before: baseline, missed: heavyFirst(asked), drops: b.drops, misses: two.map((m) => ({ date: m.date, tags: m.tags })) } };
+          baseline = b.sets;
+          cuts = [...cuts, ...b.drops.filter((x) => x.from.w === x.to.w).map((x) => x.from)];
+          kept = [...kept, ...b.held.map((h) => ({ ...h, n: atLeast(asked, h) }))];
+          missRun = [];
+        }
       }
     }
     const chr = gated ? { next: ch, events: [], flags: {} } : chSession(ch, work, settings);
@@ -700,7 +716,7 @@ export function replayLift(lift, items, settings = DEFAULT_SETTINGS) {
   const target = lift.hold && lift.hold.sets
     ? { sets: heavyFirst(realSets(lift.hold.sets, stack)), kind: 'hold' }
     : fixed ? { sets: realSets(normalizeSets(fixed.sets, lift.sets), stack), kind: fixed.kind }
-      : missRun.length ? afterMiss(missRun[missRun.length - 1], baseline, lift, settings) : computeTarget(baseline, lift, settings);
+      : missRun.length ? afterMiss(missRun[missRun.length - 1], baseline, lift, settings, cuts) : computeTarget(baseline, lift, settings, { cuts });
   if (steppedBack && target.kind !== 'hold') target.kind = 'stepback';
   const suggestion = streak.length >= settings.missesForStepBack
     ? { ...stepBack(baseline, lift, settings), misses: streak.slice(-settings.missesForStepBack) }

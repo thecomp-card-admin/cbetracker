@@ -1107,11 +1107,11 @@ test('back-off: worked examples', () => {
 
 test('back-off: a target set you did is never lowered, also when you left another one out', () => {
   const p = mkLift('p', 'plate', 2, 90, [10, 10]), T = [[100, 10], [90, 10]];
-  eq(offOf(p, T, [[90, 10]]), at([[95, 10], [90, 10]]), 'only the lighter set done, twice');
-  eq(offOf(p, T, [[100, 10]]), at([[100, 10], [85, 10]]), 'only the heavier one');
+  eq(offOf(p, T, [[90, 10]]), at(T), 'only the lighter set done, twice: the other one was never tried (Y10)');
+  eq(offOf(p, T, [[100, 10]]), at(T), 'only the heavier one');
   eq(offOf(p, T, [[100, 8], [90, 10]]), at([[95, 10], [90, 10]]), 'the 100 × 8 was the try at 100');
   eq(offOf(p, [[100, 10], [80, 10]], [[100, 8], [80, 8]]), at([[95, 10], [75, 10]]), 'a failed 100 does not pass for the 80: both missed, each judged on its own set');
-  eq(offOf(p, [[100, 10], [100, 9]], [[100, 9]]), at([[100, 9], [95, 10]]), 'same weight: the 9 you did covers the 9');
+  eq(offOf(p, [[100, 10], [100, 9]], [[100, 9]]), at([[100, 10], [100, 9]]), 'same weight: the 9 you did covers the 9');
   eq(offOf(p, T, [[90, 10], [90, 5]]), at([[90, 10], [90, 6]]), 'did the 90 once, then 5: the second one asks for 6');
 });
 
@@ -1141,7 +1141,8 @@ test('back-off: where the next weight down is over 10% lighter, reps go first, t
   eq(offOf(c, T, [[20, 8], [20, 8]], [[20, 10], [20, 7]]), at([[20, 10], [20, 8]]), 'the best of the two sessions, per set');
   eq(offOf(c, T, [[20, 5], [20, 5]]).map((s) => s.w), [15, 15], 'under 6: the weight goes down right away');
   eq(offOf(c, [[20, 6], [20, 6]], [[20, 6], [20, 5]]), at([[20, 6], [15, 16]]), 'no reps left to take off: the weight, at the reps you can do there');
-  eq(offOf(c, T, []).map((s) => s.w), [15, 15], 'nothing logged at 20: nothing to go by, the weight goes down');
+  eq(offOf(c, T, []), at(T), 'nothing logged: nothing was too heavy (Y10)');
+  eq(offOf(c, T, [[15, 9], [15, 9]]).map((s) => s.w), [15, 15], 'tried, but not at 20: no reps to go by, the weight goes down');
   eq(offOf(c, [[20, 15]], [[20, 6], [15, 25]]), at([[20, 6]]), 'logged reps, not what a lighter set predicts');
   eq(offOf({ ...c, stack: '18, 20' }, T, [[20, 9], [20, 9]]).map((s) => s.w), [18, 18], 'exactly 10% is not over 10%');
   eq(L.backOff([0, 1].map(() => ({ target: at([[20, 9], [20, 8]]), work: didSets([[20, 7], [20, 8]]) })), c, S, at([[20, 15]])).sets.map((s) => s.w), [20, 15], 'reps already came off at this weight: now the weight');
@@ -1182,15 +1183,93 @@ test('back-off: reps come off once per weight, so a stalled lift does get lighte
   eq(run27(c, 2, bad(6), down.items.slice()).R.target.sets, at([[20, 6]]), 'a new visit to 20: reps first again');
 });
 
+/** Longest run of misses from session `from` on. */
+const longestRun = (out, from = 0) => out.reduce((a, x, i) => { const run = x.hit ? 0 : a.run + 1; return { run, top: i >= from ? Math.max(a.top, run) : a.top }; }, { run: 0, top: 0 }).top;
+const misses = (out) => out.filter((x) => !x.hit).length;
+const upTo = (most) => (t) => ({ bw: 180, work: t.map((s, i) => ({ w: s.w, r: Math.min(s.r, most[i]), done: true })) });
+
+test('back-off at the lightest weight: straight to the reps you did, and a hit asks for one rep more, never back to 6 (Y9)', () => {
+  const pu = { ...mkLift('pu', 'bodyweight', 3, 0, [8, 7, 6], { bodyweight: true, repMin: 6, repMax: 10 }) };
+  pu.seed.bw = 180;
+  const { out } = run27(pu, 30, upTo([8, 5, 3]));
+  eq(out.slice(0, 7).map((x) => x.target.map((s) => s.r).join('/')), ['8/7/7', '8/7/7', '8/5/3', '8/5/4', '8/5/4', '8/5/3', '8/5/4']);
+  eq([out[2].hit, longestRun(out), longestRun(out, 3)], [true, 2, 2]);
+  const up = run27(pu, 8, null, run27(pu, 2, upTo([8, 5, 3])).items.slice()).out.map((x) => x.target.map((s) => s.r).join('/'));
+  eq(up, ['8/5/3', '8/5/4', '8/5/5', '8/6/5', '8/6/6', '8/7/6', '8/7/7', '8/8/7'], 'getting stronger: one rep at a time all the way back');
+  const db = mkLift('d', 'dumbbell', 2, 5, [8, 8], { repMin: 8, repMax: 12, stack: '5+5' }), D = run27(db, 21, upTo([7, 5])).out;
+  eq([D[2].target, D[3].target, longestRun(D)], [at([[5, 7], [5, 5]]), at([[5, 7], [5, 6]]), 2]);
+  const C = run27(mkLift('c', 'cable', 1, 11, [10], { stack: '11+5.5' }), 18, upTo([4])).out;
+  eq([C[2].target, C[3].target, longestRun(C)], [at([[11, 4]]), at([[11, 5]]), 2]);
+  const a = run27(pu, 2, upTo([8, 5, 3])), K = L.replayLift(pu, [...a.items, { kind: 'event', type: 'dismiss', liftId: 'pu', ts: 999, date: '2027-01-06' }]);
+  eq([K.target.sets.map((s) => s.r), K.backoff], [[8, 7, 7], null], 'Keep brings the old reps back');
+  eq(run27(mkLift('q', 'cable', 1, 11, [3], { stack: '11+5.5' }), 1).out[0].target, at([[11, 6]]), 'never backed off: still starts at 6');
+});
+
+test('back-off: a set that was not tried is not lowered, and with nothing else to lower there is no back-off (Y10)', () => {
+  const m = mkLift('m', 'machine', 3, 100, [10, 10, 10]), two = (t) => ({ work: t.map((s, i) => ({ ...s, done: i < 2 })) });
+  const M = run27(m, 24, two);
+  eq([M.R.target.sets, M.R.backoff, M.out.filter((x) => x.R.backoff).length], [at([[100, 11], [100, 10], [100, 10]]), null, 0]);
+  ok(M.out.every((x) => x.target[2].w === 100), 'the third set stays at 100');
+  eq(M.out.filter((x) => x.R.timeline.some((t) => t.lowered)).length, 0, 'none of them counts as a lowered session');
+  const b = mkLift('b', 'barbell', 3, 130, [8, 8, 8], { repMin: 8, repMax: 8 }), B = run27(b, 14, (t, i) => (i < 2 ? two(t) : {}));
+  eq(B.out[2].target, at([[135, 8], [135, 8], [135, 8]]));
+  ok(B.out.every((x) => x.target.every((s) => s.w === x.target[0].w)), 'two rushed sessions, then all three climb together');
+  const T = [[100, 10], [100, 10], [100, 10]];
+  eq(offOf(m, T, [[100, 10], [100, 7]]), at([[100, 10], [100, 10], [95, 8]]), 'the one you tried and missed goes down, the one you left out stays');
+  eq(offOf(m, T, [[100, 10], [100, 10]], [[100, 10], [100, 10], [100, 8]])[2].w, 95, 'left out once, tried once and short: lowered');
+  eq(L.backOff([{ target: at(T), work: didSets([[100, 10], [100, 10], [100, 8]]) }, { target: at(T), work: didSets([[100, 10], [100, 10]]) }], m).sets[2].w, 95, 'the other way round too');
+  const p = mkLift('p', 'plate', 2, 90, [10, 10]), A = at([[100, 10], [90, 10]]);
+  eq(L.backOff([{ target: A, work: didSets([[100, 8], [90, 10]]) }, { target: A, work: didSets([[100, 10]]) }], p).drops, [], 'one short, then another one left out: nothing was too heavy twice, and the last miss was not a try');
+  // the second set left out three times, the first one short the last two: those two in a row still count
+  const r = run27(p, 3, (t, i) => ({ work: t.map((s, k) => ({ w: s.w, r: s.r - (i ? 2 : 0), done: k < 1 })) }));
+  eq([r.out[1].R.backoff, r.R.target.kind, r.R.target.sets[0]], [null, 'stepback', { w: 92.5, r: 10 }]);
+  // the same two sets at one weight: one short once, the other never tried
+  eq(offOf(m, T, [[100, 10], [100, 8]], [[100, 10], [100, 10]]), at(T), 'short once and then done; the third never tried');
+});
+
+test('back-off: never below a weight that set, or one done after it, was lifted at for the reps asked (Y11)', () => {
+  const p = mkLift('p', 'plate', 3, 300, [10, 10, 10]), T = [[302.5, 10], [287.5, 10], [287.5, 10]];
+  eq(offOf(p, T, [[302.5, 9], [287.5, 10], [287.5, 10]]), at([[287.5, 10], [287.5, 10], [287.5, 10]]));
+  const q = mkLift('q', 'plate', 4, 200, [6, 6, 6, 6], { repMin: 6, repMax: 8 });
+  eq(offOf(q, [[205, 6], [205, 6], [205, 6], [202.5, 6]], [[205, 5], [205, 5], [205, 5], [202.5, 6]]), at([[202.5, 6], [202.5, 6], [202.5, 6], [202.5, 6]]));
+  eq(offOf(p, T, [[302.5, 9], [287.5, 9], [287.5, 9]])[0].w, 285, 'the later sets fell short too: nothing to hold it up');
+  eq(offOf(p, T, [[302.5, 9], [287.5, 10], [287.5, 10]], [[302.5, 9], [287.5, 9], [287.5, 9]])[0], { w: 287.5, r: 10 }, 'one of the two sessions is enough');
+  ok(offOf(p, T, [[287.5, 10], [287.5, 10], [302.5, 9]])[2].w < 287.5, 'done before it, when you were fresh: that proves nothing');
+  const two = mkLift('r', 'plate', 2, 100, [10, 10]), same = [[102.5, 10], [102.5, 10]];
+  ok(offOf(two, same, [[102.5, 10], [102.5, 8]])[1].w < 102.5, 'a later set may still go lower than an earlier one');
+  eq(run27(two, 2, (t) => ({ work: [{ w: t[0].w, r: t[0].r - 1, done: true }, { ...t[1], done: true }] })).R.target.kind, 'stepback', 'at the same weight two misses still back off (Y1)');
+});
+
+test('back-off: holding on to a weight you did works once per weight, then the normal 5 to 10% (Y12)', () => {
+  const p = mkLift('p', 'plate', 2, 100, [10, 10]), own = (t) => ({ work: t.map((s) => ({ w: Math.min(s.w, 100), r: 10, done: true })) });
+  const { out } = run27(p, 60, own);
+  eq(out.slice(0, 9).map((x) => x.target[0].w), [102.5, 102.5, 100, 102.5, 102.5, 95, 97.5, 100, 102.5]);
+  ok(misses(out) <= 30, `missed ${misses(out)} of 60`);
+  eq(longestRun(out), 2);
+  const first = run27(p, 3, own).items, done = run27(p, 1, null, first.slice()); // gets the 102.5 this time: starts fresh
+  eq(done.R.target.sets, at([[105, 10], [105, 10]]));
+  const again = () => ({ target: at([[102.5, 10], [102.5, 10]]), work: didSets([[100, 10], [100, 10]]) });
+  eq([run27(p, 2, again, done.items.slice()).R.target.sets, run27(p, 2, again, first.slice()).R.target.sets], [at([[100, 10], [100, 10]]), at([[95, 10], [95, 10]])], 'once the 102.5 was hit, the next time there counts as the first again');
+  const back = [{ kind: 'event', type: 'rebase', liftId: 'p', ts: 35, date: '2027-01-12', sets: at([[100, 10], [100, 10]]) }];
+  eq(run27(p, 2, own, [...first, ...back]).R.target.sets, at([[100, 10], [100, 10]]), 'new starting weights: starts fresh too');
+  // one set of the two at 102.5: hitting the other one there does not reset it
+  const ask = (w1, w2, d2) => () => ({ target: at([[w1, 10], [w2, 10]]), work: didSets([[w1, 10], [d2, 10]]) });
+  const x = run27(p, 2, ask(102.5, 102.5, 100)), y = run27(p, 1, null, x.items.slice()), z = run27(p, 2, ask(105, 102.5, 100), y.items.slice());
+  eq([x.R.target.sets, y.out[0].hit], [at([[102.5, 10], [100, 10]]), true]);
+  eq(z.R.target.sets, at([[105, 10], [95, 10]]), 'the second time at 102.5 that set goes the normal way');
+  const a = run27(p, 2, own), kept = [...a.items, { kind: 'event', type: 'dismiss', liftId: 'p', ts: 15, date: '2027-01-06' }];
+  eq(run27(p, 2, own, kept).R.target.sets, at([[100, 10], [100, 10]]), 'Keep undid the first one, so it does not count');
+});
+
 test('a jump over 10% needs 6 predicted reps also when the range starts lower; no early move-up around it', () => {
   const b = mkLift('b', 'machine', 1, 100, [10], { repMin: 4, repMax: 10, stack: '100, 115' });
   eq(L.computeTarget(at([[100, 10]]), b).sets, at([[100, 11]]), '100 × 10 predicts 4.8 at 115');
   eq(L.computeTarget(at([[100, 12]]), b).sets, at([[115, 4]]));
 });
 
-test('back-off: nothing lighter means fewer reps; nothing logged takes the smallest drop; bodyweight counts your bodyweight', () => {
-  eq(offOf(mkLift('c', 'cable', 1, 11, [15], { stack: '11+5.5' }), [[11, 15]], [[11, 9]]), at([[11, 13]]));
-  eq(offOf(mkLift('p', 'plate', 2, 100, [10, 10]), [[100, 10], [100, 10]], [[100, 10]]), at([[100, 10], [95, 10]]));
+test('back-off: nothing lighter means the reps you did; bodyweight counts your bodyweight', () => {
+  eq(offOf(mkLift('c', 'cable', 1, 11, [15], { stack: '11+5.5' }), [[11, 15]], [[11, 9]]), at([[11, 9]]));
+  eq(offOf(mkLift('c', 'cable', 1, 11, [15], { stack: '11+5.5' }), [[11, 15]], [[5, 15]]), at([[11, 13]]), 'tried at a weight that is not on the stack: 10% fewer');
   const pu = mkLift('pu', 'bodyweight', 1, 25, [10], { bodyweight: true });
   eq(L.backOff([1, 2].map(() => ({ target: at([[25, 10]]), work: didSets([[25, 8]]), offset: 200 })), pu).sets, at([[10, 10]]), '225 → 210 in all');
 });

@@ -23,7 +23,7 @@ fi
 cd "$W/app"
 run rules-and-save 146 npm test
 run histories 0 node tools/histories.mjs "$W/v26"
-run rules-browser 23 node tools/e2e/rules.cjs "$W/v26" "$W/shots"
+run rules-browser 25 node tools/e2e/rules.cjs "$W/v26" "$W/shots"
 run faults 40 node tools/e2e/faults.cjs
 run core 10 node tools/e2e/core.cjs "$W/v26"
 run cloud 18 node tools/e2e/cloud.cjs
