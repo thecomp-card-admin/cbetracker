@@ -1105,6 +1105,28 @@ test('back-off: worked examples', () => {
   eq(offOf(mkLift('c', 'cable', 2, 11, [15, 15], { stack: '11+5.5' }), [[16.5, 6], [11, 20]], [[16.5, 4], [11, 20]]), at([[11, 20], [11, 20]]), 'no weight in the band: one pin down');
 });
 
+test('back-off: a target set you did is never lowered, also when you left another one out', () => {
+  const p = mkLift('p', 'plate', 2, 90, [10, 10]), T = [[100, 10], [90, 10]];
+  eq(offOf(p, T, [[90, 10]]), at([[95, 10], [90, 10]]), 'only the lighter set done, twice');
+  eq(offOf(p, T, [[100, 10]]), at([[100, 10], [85, 10]]), 'only the heavier one');
+  eq(offOf(p, T, [[100, 8], [90, 10]]), at([[95, 10], [90, 10]]), 'the 100 × 8 was the try at 100');
+  eq(offOf(p, [[100, 10], [80, 10]], [[100, 8], [80, 8]]), at([[95, 10], [75, 10]]), 'a failed 100 does not pass for the 80: both missed, each judged on its own set');
+  eq(offOf(p, [[100, 10], [100, 9]], [[100, 9]]), at([[100, 9], [95, 10]]), 'same weight: the 9 you did covers the 9');
+  eq(offOf(p, T, [[90, 10], [90, 5]]), at([[90, 10], [90, 6]]), 'did the 90 once, then 5: the second one asks for 6');
+});
+
+test('back-off: when the target changed in between, the set that missed twice is the one at the same weight', () => {
+  const p = mkLift('p', 'plate', 2, 90, [10, 10]), a = { target: at([[110, 10], [100, 10]]), work: didSets([[110, 10]]) }, b = { target: at([[100, 10], [90, 10]]), work: didSets([[100, 7], [90, 7]]) };
+  eq(L.backOff([a, b], p).sets, at([[92.5, 10], [90, 10]]));
+  eq(L.backOff([a, b], p).drops.map((x) => x.from.w), [100], 'the 90 missed once: it stays');
+});
+
+test('a jump over 10% needs 6 predicted reps also when the range starts lower; no early move-up around it', () => {
+  const b = mkLift('b', 'machine', 1, 100, [10], { repMin: 4, repMax: 10, stack: '100, 115' });
+  eq(L.computeTarget(at([[100, 10]]), b).sets, at([[100, 11]]), '100 × 10 predicts 4.8 at 115');
+  eq(L.computeTarget(at([[100, 12]]), b).sets, at([[115, 4]]));
+});
+
 test('back-off: nothing lighter means fewer reps; nothing logged takes the smallest drop; bodyweight counts your bodyweight', () => {
   eq(offOf(mkLift('c', 'cable', 1, 11, [15], { stack: '11+5.5' }), [[11, 15]], [[11, 9]]), at([[11, 13]]));
   eq(offOf(mkLift('p', 'plate', 2, 100, [10, 10]), [[100, 10], [100, 10]], [[100, 10]]), at([[100, 10], [95, 10]]));
@@ -1164,6 +1186,26 @@ test('"Keep the weight": the old target comes back, the count restarts, and it r
   eq(L.replayLift(p, [...kept, one]).target.sets, K.target.sets, 'one more miss: still kept');
   eq(L.replayLift(p, [...kept, one, { ...one, sessionId: 'y', ts: 2999, date: '2027-02-04' }]).target.kind, 'stepback');
   eq(L.replayLift(p, [...kept, { ...one, entry: { ...one.entry, work: didSets([[182.5, 10], [182.5, 10]]) } }]).target.sets, at([[185, 10], [185, 10]]));
+});
+
+test('"Keep the weight" on a second back-off goes back to the first one: still a lowered target, and "Keep" can undo that too', () => {
+  const p = mkLift('p', 'plate', 2, 180, [10, 10]), miss = (t) => ({ work: t.map((s) => ({ w: s.w, r: s.r - 3, done: true })) });
+  const two = run27(p, 2, miss), first = two.R, four = run27(p, 2, miss, two.items.slice());
+  ok(four.R.target.sets[0].w < first.target.sets[0].w && four.R.backoff, 'lowered twice');
+  const keep = (items, ts) => [...items, { kind: 'event', type: 'dismiss', liftId: 'p', ts, date: '2027-01-12' }];
+  const k1 = keep(four.items, 998), K1 = L.replayLift(p, k1);
+  eq([K1.target.sets, K1.backoff], [first.target.sets, first.backoff]);
+  const one = { ...two.items[0], sessionId: 'z', ts: 1999, date: '2027-02-01', entry: { ...two.items[0].entry, target: K1.target.sets } };
+  eq(L.replayLift(p, [...k1, one]).timeline.at(-1).lowered, true, 'a session on it is still a lowered one');
+  const K2 = L.replayLift(p, keep(k1, 999));
+  eq([K2.target.sets, K2.backoff], [at([[182.5, 10], [182.5, 10]]), null]);
+});
+
+test('a lowered session stays one after the number of sets changes', () => {
+  const p = mkLift('p', 'plate', 2, 180, [10, 10]), miss = (t) => ({ work: t.map((s) => ({ w: s.w, r: s.r - 2, done: true })) });
+  const { items } = run27(p, 2, miss), p3 = { ...p, sets: 3 }, x = run27(p3, 1, () => ({}), items.slice());
+  eq(x.out[0].target.length, 3);
+  eq(x.R.timeline.at(-1).lowered, true);
 });
 
 test('misses saved before v2.7 never back a lift off, also when old and new sessions are mixed', () => {
@@ -1235,6 +1277,8 @@ test('warm-ups: one at full working weight and reps counts as a working set, a l
   eq(L.countedRamp(ramp(102.5, 10), T).length, 1);
   eq([ramp(100, 12), ramp(102.5, 9), ramp(102.5, 10, false), ramp(null, 10)].map((x) => L.countedRamp(x, T).length), [0, 0, 0, 0]);
   eq(L.countedRamp(ramp(50, 10), []).length, 0);
+  eq(L.countedRamp([{ w: 100, r: 6, done: true }], at([[100, 6], [80, 12]])).length, 1, 'matches the heavier target set');
+  eq(L.countedRamp([{ w: 90, r: 10, done: true }], at([[100, 6], [80, 12]])).length, 0);
   // the warm-up plus one good set completes a 2-set target; the unfinished set is not hidden
   const half = { ramp: ramp(102.5, 10), work: [...didSets([[102.5, 10]]), { w: 102.5, r: 10, done: false }] };
   const R = run27(p, 1, () => half).R;

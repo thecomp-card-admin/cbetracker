@@ -63,3 +63,8 @@ Before build 1: a research note with sources on (a) when to drop weight after fa
   - Y5. A warm-up done at the working weight and reps, or more, counts as a full working set. Other warm-ups and all drop sets never score.
   - Y6. A session on a target CBE lowered never flags Behind.
 - 2027-01-01, Tech & Web, settled while building: after a drop of more than 10% the reps asked for stop at 5 past the top of the range (the plan had no limit; real data gave 28). After one miss the same target repeats.
+- 2027-01-01, Tech & Web, after the outside review of build 1 (readings of Y1 to Y6, no new rule):
+  - A lowered target repeats until it is hit, or until two more misses lower it again. "Keep" after a second drop goes back to the first lowered target, which "Keep" can undo too.
+  - Each try is compared with the target at its own weight first. A target set that was done is never lowered.
+  - A jump over 10% needs 6 predicted reps also when the lift's range starts lower. Bodyweight lifts and lifts with a base weight are left out: their true load is a guess.
+  - If no real weight is 5 to 10% lighter, the drop is one step, smaller or bigger.

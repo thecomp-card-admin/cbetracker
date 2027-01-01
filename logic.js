@@ -273,13 +273,13 @@ export function computeTarget(baseline, lift, settings = DEFAULT_SETTINGS, { sta
     // Plate-loaded, machines, barbells: all sets go up together, each from its own weight.
     const W = Math.max(...sets.map((s) => s.w)), mixed = sets.some((s) => s.w < W - EPS);
     const next = sets.map((s) => up(s.w));
-    // A big jump lands on 6 reps, a normal one on the bottom of the range.
+    // A big jump lands on 6 reps (or the bottom of the range if that is lower), a normal one on the bottom of the range.
     const land = (s, nw) => (!isBigStep(s.w, nw, lift, settings) || readyToMove([s], nw, lift, repMin) ? repMin : floor);
-    const waits = sets.findIndex((s, i) => next[i] !== null && !may(s, next[i], floor));
+    const waits = sets.findIndex((s, i) => next[i] !== null && !may(s, next[i], settings.moveUpReps));
     if (old && mixed) {
       sets = sets.map((s) => (s.w < W - EPS ? { w: W, r: repMin } : s));
       kind = 'catchup';
-    } else if (!stay && next.every((w) => w !== null) && ((atTop && waits < 0) || (!mixed && readyToMove(sets, next[0], lift, repMin)))) {
+    } else if (!stay && next.every((w) => w !== null) && waits < 0 && (atTop || (!mixed && readyToMove(sets, next[0], lift, repMin)))) {
       sets = sets.map((s, i) => ({ w: next[i], r: old ? repMin : land(s, next[i]) }));
       kind = 'moveup';
     } else rep(atTop && waits >= 0 ? waits : furthestBelow(sets, repMax)); // at the top, the next rep goes to the set that holds the jump up
@@ -289,7 +289,7 @@ export function computeTarget(baseline, lift, settings = DEFAULT_SETTINGS, { sta
     const i = sets.findIndex((s) => s.w <= minW + EPS);
     const Wn = up(minW);
     const waits = Wn !== null && !may(sets[i], Wn, settings.moveUpReps);
-    const move = !stay && Wn !== null && ((atTop && !waits)
+    const move = !stay && Wn !== null && !waits && (atTop
       || (sets.every((s) => s.r >= repMin) && readyToMove([sets[i]], Wn, lift, settings.moveUpReps)));
     if (move) {
       sets = sets.map((s, j) => (j === i ? { w: Wn, r: settings.moveUpReps } : s));
@@ -311,28 +311,35 @@ function afterMiss(miss, baseline, lift, settings) {
 }
 
 /**
- * Warm-up sets that are really working sets: done at the lightest target weight or more, for its reps or more.
+ * Warm-up sets that are really working sets: done at the weight of a target set or more, for its reps or more.
  * They stay warm-ups in the record; from v2.7 the math reads them as extra working sets.
  */
 export function countedRamp(ramp, target) {
-  const t = (target || []).filter((s) => s && s.w !== null);
-  if (!t.length) return [];
-  const w = Math.min(...t.map((s) => Number(s.w)));
-  const r = Math.min(...t.filter((s) => s.w <= w + EPS).map((s) => Number(s.r)));
-  return (ramp || []).filter((s) => isDone(s) && s.w !== null && s.w !== '' && Number(s.w) >= w - EPS && Number(s.r) >= r);
+  return (ramp || []).filter((s) => isDone(s) && s.w !== null && s.w !== ''
+    && (target || []).some((t) => Number(s.w) >= t.w - EPS && Number(s.r) >= t.r));
 }
 
 /**
  * Two missed sessions in a row: the sets that missed both times go 5 to 10% lighter, at least one real step
  * (if no set missed twice, the ones that missed last time do). How far depends on what you did in those two sessions.
- * misses: the two sessions, oldest first: [{ target, work, offset }]. Sets are matched heaviest first.
+ * misses: the two sessions, oldest first: [{ target, work, offset }]. A target set you did is never lowered, whatever else you left out.
  * Returns { sets, drops: [{ from: {w,r}, to: {w,r} }] }.
  */
 export function backOff(misses, lift, settings = DEFAULT_SETTINGS) {
-  const M = misses.map((m) => ({ t: heavyFirst(m.target), d: heavyFirst((m.work || []).filter(isDone)), o: m.offset || 0 }));
+  const M = misses.map((m) => ({ ...pairTries(heavyFirst(m.target), heavyFirst((m.work || []).filter(isDone)), m.offset || 0), o: m.offset || 0 }));
   const last = M[M.length - 1], o = last.o;
-  const short = (m, i) => { const t = m.t[i], d = m.d[i]; return !!t && (!d || d.w < t.w - EPS || epley(d.w + m.o, d.r) < epley(t.w + m.o, t.r) - EPS); };
-  let missed = last.t.map((_, i) => M.every((m) => short(m, i)));
+  const short = (m, i) => !!m.t[i] && !m.hit[i];
+  // The target can change between the two: a set that missed goes with one that missed at the same weight before, else with the one in the same place.
+  for (const m of M.slice(0, -1)) {
+    const left = m.t.map((_, i) => i).filter((i) => short(m, i)), to = last.t.map(() => -1);
+    for (const same of [true, false]) last.t.forEach((t, i) => {
+      const k = to[i] < 0 && short(last, i) ? left.findIndex((j) => (same ? Math.abs(m.t[j].w - t.w) < EPS : j === i)) : -1;
+      if (k >= 0) [to[i]] = left.splice(k, 1);
+    });
+    m.twice = to.map((j) => j >= 0);
+    m.d = to.map((j, i) => m.d[j >= 0 ? j : i]);
+  }
+  let missed = last.t.map((_, i) => M.every((m) => (m === last ? short(m, i) : m.twice[i])));
   if (!missed.some(Boolean)) missed = last.t.map((_, i) => short(last, i));
   const drops = [];
   const sets = last.t.map((t, i) => {
@@ -359,14 +366,11 @@ export function backOff(misses, lift, settings = DEFAULT_SETTINGS) {
   return { sets: heavyFirst(sets), drops };
 }
 
-/** True if every target set is matched by a distinct done set (heavier counts if its Epley is at least as high). */
-export function evaluateTarget(targetSets, workSets, offset = 0) {
-  const t = heavyFirst(targetSets || []);
-  const d = heavyFirst((workSets || []).filter(isDone));
-  if (d.length < t.length) return { hit: false };
-  const ok = (ls, ts) => ls.w >= ts.w - EPS && epley(ls.w + offset, ls.r) >= epley(ts.w + offset, ts.r) - EPS;
-  // Pair each target with its own set; when the set is taken, see if its owner can move to another one.
+/** Pair each target set with its own done set (heavier counts if its Epley is at least as high). owner[j] = the target set that done set j stands for, or -1. */
+function matchSets(t, d, offset, sameWeight = false) {
+  const ok = (ls, ts) => ls.w >= ts.w - EPS && (!sameWeight || ls.w <= ts.w + EPS) && epley(ls.w + offset, ls.r) >= epley(ts.w + offset, ts.r) - EPS;
   const owner = new Array(d.length).fill(-1);
+  // When the set is taken, see if its owner can move to another one.
   const place = (i, seen) => {
     for (let j = 0; j < d.length; j++) {
       if (seen[j] || !ok(d[j], t[i])) continue;
@@ -375,8 +379,37 @@ export function evaluateTarget(targetSets, workSets, offset = 0) {
     }
     return false;
   };
-  const hit = t.every((_, i) => place(i, []));
-  return hit ? { hit, sets: d.filter((_, j) => owner[j] >= 0) } : { hit };
+  t.forEach((_, i) => place(i, []));
+  return owner;
+}
+
+/**
+ * Which set was the try at which target set, for a session that missed. Own weight first (done, then tried), so a failed
+ * heavy set never passes for a lighter one; then a heavier set that is enough; what is left goes heaviest to heaviest.
+ * Returns { t, d, hit }: d[i] = the set for t[i] or null, hit[i] = it was enough.
+ */
+function pairTries(t, done, offset) {
+  const d = t.map(() => null), hit = t.map(() => false), free = done.slice().reverse(); // lightest first
+  const take = (i, s, ok) => { d[i] = s; hit[i] = ok; free.splice(free.indexOf(s), 1); };
+  const match = (near) => {
+    const open = t.map((_, i) => i).filter((i) => !d[i]), sets = free.slice();
+    matchSets(open.map((i) => t[i]), sets, offset, near).forEach((k, j) => { if (k >= 0) take(open[k], sets[j], true); });
+  };
+  const rest = (near) => t.forEach((x, i) => {
+    const s = d[i] ? null : free.slice().reverse().find((y) => !near || Math.abs(y.w - x.w) < EPS);
+    if (s) take(i, s, false);
+  });
+  match(true); rest(true); match(false); rest(false);
+  return { t, d, hit };
+}
+
+/** True if every target set is matched by a distinct done set. */
+export function evaluateTarget(targetSets, workSets, offset = 0) {
+  const t = heavyFirst(targetSets || []);
+  const d = heavyFirst((workSets || []).filter(isDone));
+  if (d.length < t.length) return { hit: false };
+  const owner = matchSets(t, d, offset), sets = d.filter((_, j) => owner[j] >= 0);
+  return sets.length === t.length ? { hit: true, sets } : { hit: false };
 }
 
 /**
@@ -597,7 +630,7 @@ export function replayLift(lift, items, settings = DEFAULT_SETTINGS) {
       if (it.type === 'stepback' || it.type === 'rebase') { baseline = heavyFirst(it.sets); streak = []; steppedBack = it.type === 'stepback'; fixed = null; }
       else if (it.type === 'dismiss') {
         streak = [];
-        if (fixed && fixed.off) { baseline = fixed.off.before; fixed = { sets: fixed.off.missed, kind: 'rep' }; } // keep the weight
+        if (fixed && fixed.off) { baseline = fixed.off.before; fixed = { sets: fixed.off.missed, kind: fixed.off.prev ? 'stepback' : 'rep', off: fixed.off.prev }; } // keep the weight; if that one was lowered too, it still is
       }
       missRun = [];
       continue;
@@ -618,7 +651,7 @@ export function replayLift(lift, items, settings = DEFAULT_SETTINGS) {
     // no career best is recorded and no miss is counted. The target simply repeats.
     const gated = !!it.unclean && settings.cleanGate !== false;
     const hit = gated ? false : evaluateTarget(asked, work, offset).hit;
-    const lowered = !!it.marked && !!fixed && !!fixed.off && fmtSets(heavyFirst(asked)) === fmtSets(fixed.sets);
+    const lowered = !!it.marked && !!fixed && !!fixed.off && fmtSets(heavyFirst(asked)) === fmtSets(realSets(normalizeSets(fixed.sets, asked.length), stack)); // also after the number of sets or the stack changed
     const missed = !hit && !e.held && !gated;
     if (!gated && !(it.marked && fixed && missed)) baseline = e.held ? updateBaseline(baseline, work, prescribed, offset).baseline : bestAfter(baseline, work, prescribed, offset, asked, lift, settings, !it.marked);
     if (hit) { streak = []; missRun = []; fixed = null; }
@@ -628,7 +661,7 @@ export function replayLift(lift, items, settings = DEFAULT_SETTINGS) {
       missRun.push({ target: asked, work, offset, date: it.date, tags: it.tags || [] });
       if (missRun.length >= settings.missesForBackOff && asked.length) {
         const b = backOff(missRun, lift, settings);
-        fixed = { sets: b.sets, kind: 'stepback', off: { before: baseline, missed: heavyFirst(asked), drops: b.drops, misses: missRun.map((m) => ({ date: m.date, tags: m.tags })) } };
+        fixed = { sets: b.sets, kind: 'stepback', off: { prev: lowered ? fixed.off : null, before: baseline, missed: heavyFirst(asked), drops: b.drops, misses: missRun.map((m) => ({ date: m.date, tags: m.tags })) } };
         baseline = b.sets;
         missRun = [];
       }
