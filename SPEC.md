@@ -28,7 +28,7 @@ Earlier rules that still stand: seasons are 8 weeks and the season bar never dro
 - P4. The app doesn't feel like being in the lift. He wants a now-lifting screen in the way a music player takes over the phone, ideally with his music on it.
 
 ## 5. Rules decided in the interview
-- R1. Back-off: after 2 missed sessions in a row on a lift's target, CBE backs off by itself: the sets that missed drop 5 to 10%, at least one real step, reps rebuilt. It says so on the lift, with the reason, and "Keep" undoes it. (Replaces: a missed target repeats without limit.) [changed 1 Jan: Y1, Y2, Y7, Y8]
+- R1. Back-off: after 2 missed sessions in a row on a lift's target, CBE backs off by itself: the sets that missed drop 5 to 10%, at least one real step, reps rebuilt. It says so on the lift, with the reason, and "Keep" undoes it. (Replaces: a missed target repeats without limit.) [changed 1 Jan: Y1, Y2, Y7, Y8, Y9, Y10, Y11, Y12]
 - R2. Weekly goal: 4 sessions, Monday to Sunday.
 - R3. Rest timer: both routes. Everyone gets screen-kept-on during a workout plus a sound at zero. VP also gets a push from the Pi when the phone is locked; that part is opt-in and off without a hub.
 - R4. Music: VP uses Apple Music. A web app on iPhone cannot see or control the Music app, so music control inside CBE is out of scope. The now-lifting screen must leave the phone's own music controls one swipe away and must not stop the music when its timer sound plays.
@@ -75,3 +75,8 @@ Before build 1: a research note with sources on (a) when to drop weight after fa
   - Y7 looks at each set on its own: a second set that failed can still go lower than the first set's weight. It asks for no more reps than the top of the range. If the stack doesn't have that weight, the nearest real one is used.
   - Y8 asks for the best reps logged at that weight in the two missed sessions (never an estimate), at least one less than was asked, never under 6 (or the bottom of the range if that is lower). If that isn't possible, the weight goes down right away.
   - Y8 takes reps off once per weight. If the lift misses twice again before it is back at the reps first asked, the weight goes down. Without this a stalled made-up lifter missed 40 of 60 sessions and never got lighter (16 of 60 before Y8, 23 with this).
+- 2027-01-01, VP, 3:43 PM ET, agreed after the Fable review (verdict: send back, four points). All four change R1:
+  - Y9. At the lightest weight there is, the first back-off goes to the best reps logged in the two missed sessions, per set, as Y8 does. After a hit on lowered reps the next target is one rep more on one set, never a return to 6.
+  - Y10. A set that was not tried is not a miss that lowers the weight. A set with nothing logged in either missed session keeps its weight and reps. If no set is left to lower, the target repeats and the card shows no back-off. A set that was tried and fell short is lowered as before.
+  - Y11. Y7 also counts a weight done on a later set: a missed set never goes below a weight that it, or any set done after it in those two sessions, was lifted at for the reps asked of the missed set. A later set may still go lower than an earlier one.
+  - Y12. Y7 applies once per weight, like Y8. The first back-off at a weight follows Y7. If the lift is back at that weight and misses twice again, the back-off is the normal 5 to 10%. It resets the way the Y8 cuts reset.
