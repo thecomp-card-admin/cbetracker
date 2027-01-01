@@ -1121,6 +1121,62 @@ test('back-off: when the target changed in between, the set that missed twice is
   eq(L.backOff([a, b], p).drops.map((x) => x.from.w), [100], 'the 90 missed once: it stays');
 });
 
+test('back-off: never below a weight you just did for all the reps (Y7)', () => {
+  const p = mkLift('p', 'plate', 2, 100, [10, 10]), T = [[102.5, 10], [102.5, 10]], all = [[100, 10], [100, 10]];
+  eq(offOf(p, T, all), at(all), 'did 100 × 10 on both, twice: 100, not 95');
+  eq(offOf(p, T, all, [[100, 8], [100, 8]]), at(all), 'one of the two sessions is enough');
+  eq(offOf(p, T, [[100, 10], [100, 7]])[0], { w: 100, r: 10 });
+  ok(offOf(p, T, [[100, 10], [100, 7]])[1].w < 100, 'each set on its own: the one that failed at 100 goes lower');
+  ok(offOf(p, T, [[100, 9], [100, 9]])[0].w < 100, 'one rep short is not all the reps');
+  const q = { ...p, repMin: 8, repMax: 12 };
+  eq(offOf(q, [[102.5, 8], [102.5, 8]], [[100, 11], [100, 9]]), at([[100, 11], [100, 9]]), 'the reps you did there, not the bottom of the range');
+  eq(offOf(q, [[102.5, 8], [102.5, 8]], [[100, 15], [100, 15]]), at([[100, 12], [100, 12]]), 'no more than the top');
+  const c = mkLift('c', 'machine', 1, 100, [10], { stack: '80, 90, 100' });
+  eq(offOf(c, [[100, 10]], [[93, 12]])[0].w, 90, 'a typed weight the stack lacks: a real one');
+});
+
+test('back-off: where the next weight down is over 10% lighter, reps go first, then the weight (Y8)', () => {
+  const c = mkLift('c', 'cable', 2, 20, [10, 10], { repMin: 10, repMax: 15, stack: '10, 15, 20, 25' }), T = [[20, 15], [20, 15]];
+  eq(offOf(c, T, [[20, 9], [20, 8]]), at([[20, 9], [20, 8]]), 'same weight, the reps you did');
+  eq(offOf(c, T, [[20, 8], [20, 8]], [[20, 10], [20, 7]]), at([[20, 10], [20, 8]]), 'the best of the two sessions, per set');
+  eq(offOf(c, T, [[20, 5], [20, 5]]).map((s) => s.w), [15, 15], 'under 6: the weight goes down right away');
+  eq(offOf(c, [[20, 6], [20, 6]], [[20, 6], [20, 5]]), at([[20, 6], [15, 16]]), 'no reps left to take off: the weight, at the reps you can do there');
+  eq(offOf(c, T, []), at([[20, 10], [20, 10]]), 'nothing logged: the bottom of the range');
+  eq(offOf({ ...c, stack: '18, 20' }, T, [[20, 9], [20, 9]]).map((s) => s.w), [18, 18], 'exactly 10% is not over 10%');
+  eq(L.backOff([0, 1].map(() => ({ target: at([[20, 9], [20, 8]]), work: didSets([[20, 7], [20, 8]]) })), c, S, at([[20, 15]])).sets.map((s) => s.w), [20, 15], 'reps already came off at this weight: now the weight');
+});
+
+test('back-off: reps first, two more misses take the weight down, Keep walks back; a hit climbs again', () => {
+  const c = mkLift('c', 'cable', 1, 20, [14], { repMin: 10, repMax: 15, stack: '10, 15, 20, 25' });
+  const can = (r) => (t) => ({ work: t.map((s) => ({ w: s.w, r, done: true })) });
+  const a = run27(c, 2, can(9)), b = run27(c, 2, can(7), a.items.slice());
+  eq([a.out[0].target, a.R.target.sets], [at([[20, 15]]), at([[20, 9]])]);
+  eq(a.R.backoff.drops, [{ from: { w: 20, r: 15 }, to: { w: 20, r: 9 } }]);
+  eq(b.R.target.sets[0].w, 15);
+  const kept = L.replayLift(c, [...b.items, { kind: 'event', type: 'dismiss', liftId: 'c', ts: 999, date: '2027-01-20' }]);
+  eq(kept.target.sets, at([[20, 9]]));
+  const again = run27(c, 2, can(7), [...b.items, { kind: 'event', type: 'dismiss', liftId: 'c', ts: 35, date: '2027-01-12' }]);
+  eq(again.R.target.sets[0].w, 15, 'after Keep the reps were still cut once: the weight goes');
+  const up = run27(c, 1, null, a.items.slice());
+  eq([up.out[0].hit, up.R.target.sets, up.R.backoff], [true, at([[20, 10]]), null]);
+});
+
+test('back-off: reps come off once per weight, so a stalled lift does get lighter; past the old reps it starts fresh', () => {
+  const c = mkLift('c', 'cable', 1, 20, [10], { repMin: 10, repMax: 15, stack: '10, 15, 20, 25' });
+  const best = (n) => (t) => ({ work: t.map((s) => ({ w: s.w, r: s.w < 20 ? s.r : Math.min(s.r, n), done: true })) });
+  const a = run27(c, 6, best(10));
+  eq(a.out.map((x) => L.fmtSets(x.target)), ['20 × 11', '20 × 11', '20 × 10', '20 × 11', '20 × 11', '15 × 20'], 'two more misses at the old reps: lighter');
+  const b = run27(c, 2, best(11), run27(c, 3, best(10)).items.slice()), d = run27(c, 1, best(11), b.items.slice());
+  eq([b.out[0].hit, b.out[1].hit, d.R.target.sets], [true, false, at([[20, 11]])], 'reached the 11, missed 12 twice: reps first again');
+  const k = run27(c, 2, best(10), [...run27(c, 2, best(10)).items, { kind: 'event', type: 'dismiss', liftId: 'c', ts: 15, date: '2027-01-06' }]);
+  eq(k.R.target.sets, at([[20, 10]]), 'Keep undid the first cut, so it does not count');
+  let up = run27(c, 3, best(10)).items.slice(); // reps came off at 20 once; now past it, to 25
+  for (let i = 0; i < 12 && L.replayLift(c, up).target.sets[0].w < 25; i++) up = run27(c, 1, null, up).items;
+  const bad = (r) => (t) => ({ work: t.map((x) => ({ w: x.w, r, done: true })) }), down = run27(c, 2, bad(1), up.slice());
+  eq(down.R.target.sets, at([[20, 8]]), 'much weaker at 25: back to 20');
+  eq(run27(c, 2, bad(6), down.items.slice()).R.target.sets, at([[20, 6]]), 'a new visit to 20: reps first again');
+});
+
 test('a jump over 10% needs 6 predicted reps also when the range starts lower; no early move-up around it', () => {
   const b = mkLift('b', 'machine', 1, 100, [10], { repMin: 4, repMax: 10, stack: '100, 115' });
   eq(L.computeTarget(at([[100, 10]]), b).sets, at([[100, 11]]), '100 × 10 predicts 4.8 at 115');

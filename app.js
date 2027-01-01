@@ -829,7 +829,7 @@ function dropText(b) {
   const one = ({ from, to }) => (from.w === to.w ? `${fw(from.w)} × ${from.r} → × ${to.r}` : `${fw(from.w)} → ${fw(to.w)} lb`);
   return [...new Set(b.drops.map(one))].join(', ');
 }
-const keepText = (b) => `Keep ${[...new Set(b.drops.map((x) => fw(x.from.w)))].join(' and ')} lb`;
+const keepText = (b) => `Keep ${[...new Set(b.drops.map((x) => (x.from.w === x.to.w ? `${fw(x.from.w)} × ${x.from.r}` : `${fw(x.from.w)} lb`)))].join(' and ')}`;
 function backoffHTML(id, b) {
   const started = workDone(db.draft.lifts[id]);
   return `<div class="suggest"><b>Backed off: ${esc(dropText(b))}.</b> You missed the target two sessions in a row. This target repeats until you hit it; two more misses lower it again.
@@ -1863,7 +1863,7 @@ async function showHubStatus() {
 }
 function aboutPage() {
   return `${backBtn()}<h1>How CBE works</h1>
-    <div class="card"><p><b>Every session:</b> each lift's target is one small step past your best at your current weight. Hit it and your best moves up. Miss and your best holds, so the target repeats. Miss two sessions in a row and the sets you missed go 5 to 10% lighter by themselves (at least one real step), until you hit that. Two more misses lower it again. "Keep" on the lift undoes it.</p>
+    <div class="card"><p><b>Every session:</b> each lift's target is one small step past your best at your current weight. Hit it and your best moves up. Miss and your best holds, so the target repeats. Miss two sessions in a row and the sets you missed go 5 to 10% lighter by themselves (at least one real step), until you hit that. Never below a weight you just did for all the reps, and where the next weight down is more than 10% lighter the reps go down first. Two more misses lower it again. "Keep" on the lift undoes it.</p>
     <p><b>Sets:</b> every working set keeps its own weight, so a heavier first set never pulls the others up. Warm-ups don't score, unless one is done at your working weight and reps: then it counts as a working set. Drop sets are logged, never scored.</p>
     <p><b>Weight before reps:</b> once your reps show you can already handle the next real weight (with a rep to spare), the target moves the weight instead of asking for more reps. The top of the rep range is the latest it waits. A jump of more than 10% waits longer: until your reps show you can do 6 there, or 5 reps past the top. Targets only use weights your equipment has (Settings → Weight stacks).</p>
     <p><b>Form gate:</b> answer No to "clean reps, full range of motion" and the session still scores, but no best moves up, no target counts and no career best is recorded. Reps only count toward progress when they're good reps.</p>

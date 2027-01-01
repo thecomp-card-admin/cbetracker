@@ -49,6 +49,15 @@ function data(marked) {
     ok(`${scheme}: nothing sticks out of the screen`, await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await shot(p, `backoff-${scheme}`);
   }
+  // ---- one step down is over 10%: the reps go first
+  for (const scheme of ['dark', 'light']) {
+    const d = data(true), t = [{ w: 20, r: 12 }, { w: 20, r: 12 }]; Object.assign(d.routine.lifts.pull, { equipment: 'cable', name: 'Made-up raise', stack: '10, 15, 20, 25', repMax: 15, seed: { sets: [{ w: 20, r: 12 }, { w: 20, r: 11 }], bw: 180, date: iso(-30) } });
+    d.sessions.forEach((s) => { s.lifts[0].target = t; s.lifts[0].work = t.map((x) => ({ ...x, r: 8, done: true })); });
+    const p = await open(d, scheme), card = await p.innerText('#card-pull');
+    ok(`${scheme}: reps go down first and the card says so`, /Backed off: 20 × 12 → × 8\./.test(card) && /Keep 20 × 12/.test(card) && await target(p) === '20 × 8/8', [card, await target(p)]);
+    await shot(p, `reps-first-${scheme}`);
+    if (scheme === 'light') { await p.click('#card-pull [data-act=sb-dismiss]'); await sleep(400); ok('Keep brings the 12 reps back', await target(p) === '20 × 12/12', await target(p)); }
+  }
   // ---- keep the weight
   {
     const p = await open(data(true)); await p.click('#card-pull [data-act=sb-dismiss]'); await sleep(400); const d = await disk(p), txt = await p.innerText('#card-pull');
