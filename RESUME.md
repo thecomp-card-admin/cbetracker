@@ -17,18 +17,19 @@ CBE is VP's lifting tracker, a static web app on GitHub Pages from main. Product
 - 2027-01-01, morning: VP said yes to Y1 to Y6. Build 1 written, tested on made-up data and on VP's own history (kept out of the repo). Judged by ChatGPT (2 rounds) and Gemini (1): both said fix first. Seven points fixed.
 - 2027-01-01, afternoon: VP said yes to Q1 and Q2 (Y7, Y8) and asked for a Fable review before shipping. Both built. The first version of Y8 trapped a stalled lift at one weight; fixed before review (SPEC decision log). ChatGPT, one round on Y7 and Y8 only: fix first, two of five points fixed. Those last fixes were tested, not judged again.
 - 2027-01-01, 3:43 PM ET: Fable review, send back, four points. Spec lines Y9 to Y12 first, then a failing test for each, then the code. No outside judge this round (VP): Fable looks at the four points next.
-- 2027-01-01, 5:02 PM ET: VP restated the finish line: the example lifters as tests, Y7 once per weight, check-all green. It has no miss count for the pull-up, so Y9 stays as he approved it.
+- 2027-01-01, 5:02 PM ET: VP restated the finish line: the example lifters as tests, Y7 once per weight, check-all green.
+- 2027-01-01, 5:03 PM ET: VP changed Y9: at the lightest weight the lowered target is hit three times before it asks for one rep more. Built, test first. He also called out that skipping costs nothing; measured and written under Open in SPEC.md, no rule yet.
 
 ## Test results, build 1
 - `bash tools/check-all.sh` on a fresh clone: all green. npm test 117 + 7 + 13 + 13, histories 60 (5,400 sessions, 0 differences in the past), rules.cjs 25, faults.cjs 40, core.cjs 12, cloud.cjs 18, e2e.py 52, swipe 11, look 260.
-- Breaking any of six key lines of Y7 and Y8 makes at least one test fail. Same for 18 breaks of the Y9 to Y12 lines.
-- Each send-back input is a test that fails on 2e2da23 and passes now. The pull-up test checks the rule and the 2 in a row, not the 12 (see Open loops):
+- Breaking any of six key lines of Y7 and Y8 makes at least one test fail. Same for 25 breaks of the Y9 to Y12 lines.
+- Each send-back input is a test that fails on 2e2da23 and passes now:
 
   | Input | Before | Now | Asked for |
   | --- | --- | --- | --- |
-  | Pull-up 8/5/3, 30 sessions | 26 missed, 8 in a row | 20 missed, 2 in a row | 12 or fewer, 2 in a row |
-  | 5 lb dumbbell 7/5, 21 sessions | 16 missed, 8 in a row | 14, 2 in a row | |
-  | First cable pin, 4 reps, 18 sessions | 16 missed, 12 in a row | 12, 2 in a row | |
+  | Pull-up 8/5/3, 30 sessions | 26 missed, 8 in a row | 12 missed, 2 in a row | 12 or fewer, 2 in a row |
+  | 5 lb dumbbell 7/5, 21 sessions | 16 missed, 8 in a row | 9, 2 in a row | |
+  | First cable pin, 4 reps, 18 sessions | 16 missed, 12 in a row | 8, 2 in a row | |
   | Machine, third set never done, 24 sessions | third set 40 | third set 100, no back-off on the card | 100 |
   | Barbell, two rushed sessions | third set 10 lb behind | all three together | |
   | 302.5 x 9, then 287.5 x 10/10, twice | 285 on set 1 | 287.5 x 10/10/10 | the same |
@@ -40,7 +41,7 @@ CBE is VP's lifting tracker, a static web app on GitHub Pages from main. Product
 - Not tested: a real iPhone, the live account.
 
 ## Open loops
-- Not blocking: the pull-up lifter misses 20 of 30; the first send-back list said 12 or fewer. Y9 says a hit asks for one rep more. Someone who never gets that rep misses twice, hits once, and so on. Hitting the lowered target three times before it asks for one more gives exactly 12, but that changes Y9, so it needs a new line from VP.
+- VP decides: what skipping a set or a whole lift should cost (SPEC section 8). Not part of build 1.
 - Y11 and Y1 meet at the same weight: 9 reps, then 10 on a later set at the same weight, twice, still backs off. Read as Y7 was built (lighter weights only); the other reading stops back-offs Y1 asks for.
 - The card writes "0 x 7" for a bodyweight back-off where the target says BW. Not one of the four points, not changed.
 - For VP later (Fable's notes): Behind can fire on the climb back after a back-off; a counted warm-up is averaged into the score.

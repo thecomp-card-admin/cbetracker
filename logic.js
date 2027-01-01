@@ -34,6 +34,7 @@ export const DEFAULT_SETTINGS = {
   missesForBackOff: 2,   // missed targets in a row before a lift backs off by itself (sessions saved from v2.7)
   backOffMin: 5,         // a back-off is 5 to 10% lighter, at least one real step
   backOffMax: 10,
+  lightestHits: 3,       // at the lightest weight a lowered target has to be hit this often before it asks for more
   bigStepPct: 10,        // a jump over 10% waits for the reps
   bigStepReps: 5,        // ... or for this many reps past the top of the range
   missesForStepBack: 3,  // sessions saved before v2.7: missed targets in a row before a step-back suggestion
@@ -647,6 +648,7 @@ export function replayLift(lift, items, settings = DEFAULT_SETTINGS) {
   let fixed = null;         // a target that repeats until it is hit: a back-off, or the old one after "Keep the weight"
   let cuts = [];            // weights where a back-off took reps off, [{ w, r: asked then }]: the next one there takes weight
   let kept = [];            // weights where a weight you did held a back-off up, [{ w, r: asked then, n: sets asked that much }]: the next one there is the normal 5 to 10%
+  const beaten = (t, d) => heavyFirst(d).some((s, i) => s.w > t[i].w + EPS || s.r > t[i].r); // d: the sets that hit t
   const atLeast = (sets, k) => sets.filter((s) => s.w > k.w + EPS || (Math.abs(s.w - k.w) < EPS && s.r >= k.r)).length;
   let steppedBack = false;
   const timeline = [];
@@ -675,12 +677,13 @@ export function replayLift(lift, items, settings = DEFAULT_SETTINGS) {
     // Clean-reps gate: a session marked not clean still scores, but no best moves, no target counts as hit,
     // no career best is recorded and no miss is counted. The target simply repeats.
     const gated = !!it.unclean && settings.cleanGate !== false;
-    const hit = gated ? false : evaluateTarget(asked, work, offset).hit;
+    const tried = gated ? { hit: false } : evaluateTarget(asked, work, offset), hit = tried.hit;
     const lowered = !!it.marked && !!fixed && !!fixed.off && fmtSets(heavyFirst(asked)) === fmtSets(realSets(normalizeSets(fixed.sets, asked.length), stack)); // also after the number of sets or the stack changed
     const missed = !hit && !e.held && !gated;
     if (!gated && !(it.marked && fixed && missed)) baseline = e.held ? updateBaseline(baseline, work, prescribed, offset).baseline : bestAfter(baseline, work, prescribed, offset, asked, lift, settings, !it.marked);
     if (hit) {
-      streak = []; missRun = []; fixed = null;
+      streak = []; missRun = [];
+      fixed = lowered && fixed.off.left > 1 && !beaten(heavyFirst(asked), tried.sets) ? { ...fixed, off: { ...fixed.off, left: fixed.off.left - 1 } } : null;
       cuts = cuts.filter((c) => asked.some((s) => Math.abs(s.w - c.w) < EPS && s.r < c.r)); // back at the old reps, or off that weight: done with
       kept = kept.filter((k) => atLeast(asked, k) < Math.min(k.n, asked.length)); // back at what was asked then: done with. Being off that weight isn't enough: this back-off always leaves it
     }
@@ -691,7 +694,7 @@ export function replayLift(lift, items, settings = DEFAULT_SETTINGS) {
       if (missRun.length >= settings.missesForBackOff && asked.length) {
         const two = missRun.slice(-settings.missesForBackOff), b = backOff(two, lift, settings, cuts, kept);
         if (b.drops.length) { // else there was nothing to lower: the target repeats, and the last miss still counts, so a real one next time makes two
-          fixed = { sets: b.sets, kind: 'stepback', off: { prev: lowered ? fixed.off : null, cuts, kept, before: baseline, missed: heavyFirst(asked), drops: b.drops, misses: two.map((m) => ({ date: m.date, tags: m.tags })) } };
+          fixed = { sets: b.sets, kind: 'stepback', off: { left: b.drops.some((x) => stepWeight(x.to.w, lift, settings, -1) === null && x.to.w === x.from.w) ? settings.lightestHits : 1, prev: lowered ? fixed.off : null, cuts, kept, before: baseline, missed: heavyFirst(asked), drops: b.drops, misses: two.map((m) => ({ date: m.date, tags: m.tags })) } };
           baseline = b.sets;
           cuts = [...cuts, ...b.drops.filter((x) => x.from.w === x.to.w).map((x) => x.from)];
           kept = [...kept, ...b.held.map((h) => ({ ...h, n: atLeast(asked, h) }))];
@@ -723,7 +726,7 @@ export function replayLift(lift, items, settings = DEFAULT_SETTINGS) {
     : null;
   return {
     liftId: lift.id, seedScore, seedOffset, scores, baseline, target, suggestion, ch, timeline,
-    backoff: fixed && fixed.off && target.kind === 'stepback' ? { drops: fixed.off.drops, misses: fixed.off.misses } : null,
+    backoff: fixed && fixed.off && target.kind === 'stepback' ? { drops: fixed.off.drops, misses: fixed.off.misses, left: fixed.off.left } : null,
     number: numberOf(scores, settings.numberWindow),
     behind: timeline.length ? timeline[timeline.length - 1].behind : false,
     missStreak: streak.length || missRun.length,

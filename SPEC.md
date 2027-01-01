@@ -53,6 +53,11 @@ Before build 1: a research note with sources on (a) when to drop weight after fa
 - Whether iPhone keeps the screen awake and plays the timer sound in the installed app on his iOS version: test on the real phone in build 2, since 2.6.0 was never tested on a real iPhone.
 - Pi reachable from the gym for the timer push: needs his phone on the tailnet there.
 
+- Skipping (VP, 1 Jan, 5:03 PM: "there is no punishment for skipping steps", read as sets and lifts). Measured on made-up lifters, no rule yet:
+  - A skipped set costs something, but it fades: it scores 0 and the target is missed. Left out every time, the session rating is back to normal after about six sessions, because the number drops with it. The season bar doesn't drop, so that season is no CBE.
+  - A skipped lift costs nothing: no score, no miss, no Behind, and the lift is left out of the season. Skipped in all 16 sessions, the overall season CBE was still earned.
+  - It needs a rule from VP and its own build, because it changes how a session is scored. Y10 stays: skipping never lowers the weight.
+
 ## Decision log
 - 2026-12-31: draft 1 from the interview. Rules R1 to R4 and the build order are VP's answers and Tech & Web's ordering; VP approved the order at 12:31 PM ET.
 - 2027-01-01, VP, "Yes to Y1 to Y6" (plan: brain handoffs 2026-12-31_tech-web_cbe-build1-PLAN.md):
@@ -76,13 +81,19 @@ Before build 1: a research note with sources on (a) when to drop weight after fa
   - Y8 asks for the best reps logged at that weight in the two missed sessions (never an estimate), at least one less than was asked, never under 6 (or the bottom of the range if that is lower). If that isn't possible, the weight goes down right away.
   - Y8 takes reps off once per weight. If the lift misses twice again before it is back at the reps first asked, the weight goes down. Without this a stalled made-up lifter missed 40 of 60 sessions and never got lighter (16 of 60 before Y8, 23 with this).
 - 2027-01-01, VP, 3:43 PM ET, agreed after the Fable review (verdict: send back, four points). All four change R1:
-  - Y9. At the lightest weight there is, the first back-off goes to the best reps logged in the two missed sessions, per set, as Y8 does. After a hit on lowered reps the next target is one rep more on one set, never a return to 6.
+  - Y9. At the lightest weight there is, the first back-off goes to the best reps logged in the two missed sessions, per set, as Y8 does. After a hit on lowered reps the next target is one rep more on one set, never a return to 6. [changed 1 Jan, 5:03 PM: three hits, see below]
   - Y10. A set that was not tried is not a miss that lowers the weight. A set with nothing logged in either missed session keeps its weight and reps. If no set is left to lower, the target repeats and the card shows no back-off. A set that was tried and fell short is lowered as before.
   - Y11. Y7 also counts a weight done on a later set: a missed set never goes below a weight that it, or any set done after it in those two sessions, was lifted at for the reps asked of the missed set. A later set may still go lower than an earlier one.
   - Y12. Y7 applies once per weight, like Y8. The first back-off at a weight follows Y7. If the lift is back at that weight and misses twice again, the back-off is the normal 5 to 10%. It resets the way the Y8 cuts reset.
 - 2027-01-01, Tech & Web, readings of Y9 to Y12 (no new rule):
   - Y9 holds from the first lowered reps until every set is back at the reps asked before the back-off. A lift that never backed off still starts at 6 (or the bottom of its range). Every back-off there goes to the reps logged, at least one less than asked.
-  - Y9 and the pull-up number in the send-back (12 misses of 30 or fewer) don't fit together. Someone who does exactly 8/5/3 every time misses 8/5/4 twice, hits 8/5/3, and is asked 8/5/4 again: 20 of 30, never more than 2 in a row. Fewer needs a change to "after a hit, one rep more". Y9 stays as VP approved it.
+  - Y9 and the pull-up number in the send-back (12 misses of 30 or fewer) don't fit together. Someone who does exactly 8/5/3 every time misses 8/5/4 twice, hits 8/5/3, and is asked 8/5/4 again: 20 of 30, never more than 2 in a row. Fewer needs a change to "after a hit, one rep more". [answered 1 Jan, 5:03 PM: Y9 changed]
   - Y10: left out in one session and short in the other counts as tried. When nothing is lowered, the last miss still counts, so a real miss next time makes two in a row.
   - Y11: "after" goes by the order of the sets in the workout. It is about lighter weights, as Y7 was built: 9 reps and then 10 at the same weight, twice, still backs off (Y1).
   - Y12 resets when as many sets as before are back at that weight and the reps asked then, and with "Keep" or new starting weights. Just being off that weight doesn't reset it, unlike Y8: a Y7 back-off always leaves the weight, so it would never count.
+- 2027-01-01, VP, 5:03 PM ET, "Change y9" (the choice put to him: three hits before one more rep, 12 of 30 missed):
+  - Y9, changed. At the lightest weight a lowered target has to be hit three times before it asks for one rep more on one set. The rest of Y9 stands.
+- 2027-01-01, Tech & Web, readings of the changed Y9:
+  - The three hits don't have to be in a row. Two misses in a row lower the target again, and the count starts over.
+  - Doing more than the lowered target asks ends the wait: the extra rep was there.
+  - Only the lowered target waits. From there each hit asks for one rep more, as everywhere else.

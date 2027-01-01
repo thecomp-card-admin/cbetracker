@@ -67,7 +67,7 @@ function data(marked) {
     const u = data(true), t = [8, 7, 7].map((r) => ({ w: 0, r })); Object.assign(u.routine.lifts.pull, { equipment: 'bodyweight', bodyweight: true, name: 'Made-up pull-up', sets: 3, repMin: 6, repMax: 10, increment: 5, ramp: [], seed: { sets: [8, 7, 6].map((r) => ({ w: 0, r })), bw: 180, date: iso(-30) } });
     u.sessions.forEach((s) => { const e = s.lifts[0]; e.prescribed = 3; e.target = t; e.work = [8, 5, 3].map((r) => ({ w: 0, r, done: true })); });
     const q = await open(u), txt = await q.innerText('#card-pull'), low = await q.evaluate(() => __t.A.perLift.pull.target.sets.map((s) => s.r).join('/'));
-    ok('bodyweight only: the target goes to the reps done, and the card says so', low === '8/5/3' && /Backed off/.test(txt), [low, txt]); await shot(q, 'lightest');
+    ok('bodyweight only: the target goes to the reps done, and the card says so', low === '8/5/3' && /Backed off/.test(txt) && /hit it 3 more times, or beat it/.test(txt), [low, txt]); await shot(q, 'lightest');
   }
   // ---- keep the weight
   {

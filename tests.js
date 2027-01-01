@@ -1188,19 +1188,34 @@ const longestRun = (out, from = 0) => out.reduce((a, x, i) => { const run = x.hi
 const misses = (out) => out.filter((x) => !x.hit).length;
 const upTo = (most) => (t) => ({ bw: 180, work: t.map((s, i) => ({ w: s.w, r: Math.min(s.r, most[i]), done: true })) });
 
-test('back-off at the lightest weight: straight to the reps you did, and a hit asks for one rep more, never back to 6 (Y9)', () => {
+test('back-off at the lightest weight: straight to the reps you did, three hits there, then one rep more, never back to 6 (Y9)', () => {
   const pu = { ...mkLift('pu', 'bodyweight', 3, 0, [8, 7, 6], { bodyweight: true, repMin: 6, repMax: 10 }) };
   pu.seed.bw = 180;
   const { out } = run27(pu, 30, upTo([8, 5, 3]));
-  eq(out.slice(0, 7).map((x) => x.target.map((s) => s.r).join('/')), ['8/7/7', '8/7/7', '8/5/3', '8/5/4', '8/5/4', '8/5/3', '8/5/4']);
+  eq(out.slice(0, 9).map((x) => x.target.map((s) => s.r).join('/')), ['8/7/7', '8/7/7', '8/5/3', '8/5/3', '8/5/3', '8/5/4', '8/5/4', '8/5/3', '8/5/3']);
+  ok(misses(out) <= 12, `missed ${misses(out)} of 30`);
   eq([out[2].hit, longestRun(out), longestRun(out, 3)], [true, 2, 2]);
-  const up = run27(pu, 8, null, run27(pu, 2, upTo([8, 5, 3])).items.slice()).out.map((x) => x.target.map((s) => s.r).join('/'));
-  eq(up, ['8/5/3', '8/5/4', '8/5/5', '8/6/5', '8/6/6', '8/7/6', '8/7/7', '8/8/7'], 'getting stronger: one rep at a time all the way back');
+  const up = run27(pu, 10, null, run27(pu, 2, upTo([8, 5, 3])).items.slice()).out.map((x) => x.target.map((s) => s.r).join('/'));
+  eq(up, ['8/5/3', '8/5/3', '8/5/3', '8/5/4', '8/5/5', '8/6/5', '8/6/6', '8/7/6', '8/7/7', '8/8/7'], 'getting stronger: one rep at a time all the way back');
   const db = mkLift('d', 'dumbbell', 2, 5, [8, 8], { repMin: 8, repMax: 12, stack: '5+5' }), D = run27(db, 21, upTo([7, 5])).out;
-  eq([D[2].target, D[3].target, longestRun(D)], [at([[5, 7], [5, 5]]), at([[5, 7], [5, 6]]), 2]);
+  eq([D[2].target, D[5].target, longestRun(D)], [at([[5, 7], [5, 5]]), at([[5, 7], [5, 6]]), 2]);
   const C = run27(mkLift('c', 'cable', 1, 11, [10], { stack: '11+5.5' }), 18, upTo([4])).out;
-  eq([C[2].target, C[3].target, longestRun(C)], [at([[11, 4]]), at([[11, 5]]), 2]);
-  const a = run27(pu, 2, upTo([8, 5, 3])), K = L.replayLift(pu, [...a.items, { kind: 'event', type: 'dismiss', liftId: 'pu', ts: 999, date: '2027-01-06' }]);
+  eq([C[2].target, C[5].target, longestRun(C)], [at([[11, 4]]), at([[11, 5]]), 2]);
+  const a = run27(pu, 2, upTo([8, 5, 3])), reps = (R) => R.target.sets.map((s) => s.r).join('/'), done = (...r) => () => ({ bw: 180, work: didSets(r.map((x) => [0, x])) });
+  const one = run27(pu, 1, done(8, 5, 3), a.items.slice());
+  eq([a.R.backoff.left, one.R.backoff.left, one.R.timeline.at(-1).hit, one.R.timeline.at(-1).lowered], [3, 2, true, true]);
+  eq(reps(run27(pu, 1, done(8, 5, 4), a.items.slice()).R), '8/5/5', 'more than asked ends the wait');
+  const other = run27(pu, 1, () => ({ bw: 180, target: at([[0, 8], [0, 7], [0, 7]]), work: didSets([[0, 8], [0, 7], [0, 7]]) }), a.items.slice()).R;
+  eq([reps(other), other.backoff], ['8/8/7', null], 'the old target, hit on another phone: no wait');
+  const pin = run27(mkLift('w', 'cable', 1, 16.5, [5], { stack: '11+5.5' }), 2, (t) => ({ work: didSets([[16.5, 2]]) })).R;
+  eq([pin.target.sets[0].w, pin.backoff.left], [11, 1], 'a weight that came down to the lightest one: one hit, as always');
+  const gap = run27(pu, 1, done(8, 5, 2), one.items.slice()), two = run27(pu, 1, done(8, 5, 3), gap.items.slice());
+  eq([two.R.backoff.left, reps(run27(pu, 1, done(8, 5, 3), two.items.slice()).R)], [1, '8/5/4'], 'a single miss in between does not start it over');
+  const low = run27(pu, 2, done(8, 5, 2), one.items.slice());
+  eq([reps(low.R), low.R.backoff.left], ['8/5/2', 3], 'two misses in a row do');
+  const undo = L.replayLift(pu, [...low.items, { kind: 'event', type: 'dismiss', liftId: 'pu', ts: 999, date: '2027-02-06' }]);
+  eq([reps(undo), undo.backoff.left], ['8/5/3', 2], 'Keep goes back to the first lowered target and its count');
+  const K = L.replayLift(pu, [...a.items, { kind: 'event', type: 'dismiss', liftId: 'pu', ts: 999, date: '2027-01-06' }]);
   eq([K.target.sets.map((s) => s.r), K.backoff], [[8, 7, 7], null], 'Keep brings the old reps back');
   eq(run27(mkLift('q', 'cable', 1, 11, [3], { stack: '11+5.5' }), 1).out[0].target, at([[11, 6]]), 'never backed off: still starts at 6');
 });

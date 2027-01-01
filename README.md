@@ -89,7 +89,7 @@ Nothing else goes to the hub: no bodyweight, notes, effort answers, or context t
 - Two missed sessions in a row and a lift backs off by itself: the sets that missed go 5 to 10% lighter (at least one real step) and that target repeats until you hit it or miss it two more times. "Keep" on the lift brings the old target back.
 - The first back-off at a weight never goes below a lighter one you just did for all the reps, on that set or on a set after it. If you get back to that weight and miss twice again, it is the normal 5 to 10%.
 - Where the next weight down is more than 10% lighter, the reps go down first, once, then the weight.
-- At the lightest weight there is (bodyweight only, the first pin, the lightest dumbbell) the target goes to the reps you did. Hit it and it asks for one rep more on one set.
+- At the lightest weight there is (bodyweight only, the first pin, the lightest dumbbell) the target goes to the reps you did. Hit it three times, or beat it once, and it asks for one rep more on one set.
 - A set you didn't try is never lowered. If that leaves nothing to lower, the target repeats and the card shows no back-off.
 - A jump of more than 10% (light dumbbells, low cable pins) waits until your reps predict 6 at the new weight, or until you are 5 reps past the top of the range.
 - Every working set keeps its own weight. A heavier first set never pulls the others up.
