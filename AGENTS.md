@@ -5,6 +5,7 @@ For any AI or person who changes this repo. Read this, then README.md and IDENTI
 - **What it is for:** VP lifts a little more than last time, and never loses his history.
 - **Who uses it:** VP, friends and viewers: in the gym, one hand, often offline. SPEC.md has the product rules, RESUME.md the current state.
 - **Tests that must pass before a push:** `npm test`
+- **Every suite in one go:** `bash tools/check-all.sh` (made-up data, about 5 minutes; top of the file says what it needs)
 - **Also, when sync or stored data changes:** see tools/e2e/README.md
 - **Also, when scoring or progression changes:** `tools/histories.mjs` and `tools/e2e/rules.cjs` (how to run: top of each file)
 

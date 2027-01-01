@@ -351,11 +351,12 @@ export function backOff(misses, lift, settings = DEFAULT_SETTINGS, cut = []) {
     const want = est > 0 ? Math.min(hi, Math.max(lo, est / (1 + lift.repMin / 30))) : hi;
     const one = stepWeight(t.w, lift, settings, -1), low = Math.min(settings.moveUpReps, lift.repMin);
     const repsAt = (w) => (est > 0 && w + o > 0 ? Math.floor(30 * (est / (w + o) - 1) + 1e-6) : lift.repMin);
-    const fewer = Math.min(t.r - 1, repsAt(t.w));
+    // The most reps logged at this weight, 0 if it wasn't tried: never an estimate.
+    const fewer = Math.min(t.r - 1, Math.max(0, ...M.map((m) => (m.d[i] && Math.abs(m.d[i].w - t.w) < EPS ? m.d[i].r : 0))));
     // The heaviest lighter weight this set was done at for all its reps.
     const own = heavyFirst(M.map((m) => m.d[i]).filter((d) => d && d.w < t.w - EPS && d.r >= t.r))[0];
     let to;
-    if (one !== null && one + o < lo - EPS && fewer >= low && !cut.some((c) => Math.abs(c.w - t.w) < EPS && t.r <= c.r)) to = { w: t.w, r: fewer };
+    if (one !== null && one + o < lo - EPS && fewer >= low && !cut.some((c) => Math.abs(c.w - t.w) < EPS)) to = { w: t.w, r: fewer };
     else if (one === null) to = { w: t.w, r: Math.max(1, Math.floor(t.r * (1 - settings.backOffMax / 100))) }; // nothing lighter: fewer reps
     else {
       let w = null;

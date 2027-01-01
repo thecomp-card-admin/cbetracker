@@ -1141,7 +1141,8 @@ test('back-off: where the next weight down is over 10% lighter, reps go first, t
   eq(offOf(c, T, [[20, 8], [20, 8]], [[20, 10], [20, 7]]), at([[20, 10], [20, 8]]), 'the best of the two sessions, per set');
   eq(offOf(c, T, [[20, 5], [20, 5]]).map((s) => s.w), [15, 15], 'under 6: the weight goes down right away');
   eq(offOf(c, [[20, 6], [20, 6]], [[20, 6], [20, 5]]), at([[20, 6], [15, 16]]), 'no reps left to take off: the weight, at the reps you can do there');
-  eq(offOf(c, T, []), at([[20, 10], [20, 10]]), 'nothing logged: the bottom of the range');
+  eq(offOf(c, T, []).map((s) => s.w), [15, 15], 'nothing logged at 20: nothing to go by, the weight goes down');
+  eq(offOf(c, [[20, 15]], [[20, 6], [15, 25]]), at([[20, 6]]), 'logged reps, not what a lighter set predicts');
   eq(offOf({ ...c, stack: '18, 20' }, T, [[20, 9], [20, 9]]).map((s) => s.w), [18, 18], 'exactly 10% is not over 10%');
   eq(L.backOff([0, 1].map(() => ({ target: at([[20, 9], [20, 8]]), work: didSets([[20, 7], [20, 8]]) })), c, S, at([[20, 15]])).sets.map((s) => s.w), [20, 15], 'reps already came off at this weight: now the weight');
 });
@@ -1168,6 +1169,10 @@ test('back-off: reps come off once per weight, so a stalled lift does get lighte
   eq(a.out.map((x) => L.fmtSets(x.target)), ['20 × 11', '20 × 11', '20 × 10', '20 × 11', '20 × 11', '15 × 20'], 'two more misses at the old reps: lighter');
   const b = run27(c, 2, best(11), run27(c, 3, best(10)).items.slice()), d = run27(c, 1, best(11), b.items.slice());
   eq([b.out[0].hit, b.out[1].hit, d.R.target.sets], [true, false, at([[20, 11]])], 'reached the 11, missed 12 twice: reps first again');
+  const two = { ...c, sets: 2, seed: { sets: at([[20, 12], [20, 10]]), bw: null } }, A = at([[20, 12], [20, 10]]);
+  const set2 = (r1, r2, t) => (_, i) => ({ target: t, work: didSets([[20, r1], [20, r2]]) }), e = run27(two, 2, set2(12, 8, A));
+  eq(e.R.target.sets, at([[20, 12], [20, 8]]));
+  eq(run27(two, 2, set2(11, 8, e.R.target.sets), e.items.slice()).R.target.sets.map((s) => s.w), [20, 15], 'reps came off at 20 for one set: the next one there is weight, for any set');
   const k = run27(c, 2, best(10), [...run27(c, 2, best(10)).items, { kind: 'event', type: 'dismiss', liftId: 'c', ts: 15, date: '2027-01-06' }]);
   eq(k.R.target.sets, at([[20, 10]]), 'Keep undid the first cut, so it does not count');
   let up = run27(c, 3, best(10)).items.slice(); // reps came off at 20 once; now past it, to 25

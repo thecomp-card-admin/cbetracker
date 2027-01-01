@@ -87,6 +87,7 @@ Nothing else goes to the hub: no bodyweight, notes, effort answers, or context t
 
 ### v2.7.0 (on branch `feat/smarter-progression`, not released)
 - Two missed sessions in a row and a lift backs off by itself: the sets that missed go 5 to 10% lighter (at least one real step) and that target repeats until you hit it or miss it two more times. "Keep" on the lift brings the old target back.
+- It never backs off below a weight you just did for all the reps. Where the next weight down is more than 10% lighter, the reps go down first, once, then the weight.
 - A jump of more than 10% (light dumbbells, low cable pins) waits until your reps predict 6 at the new weight, or until you are 5 reps past the top of the range.
 - Every working set keeps its own weight. A heavier first set never pulls the others up.
 - A warm-up done at your working weight and reps counts as a working set. Other warm-ups and drop sets never score.

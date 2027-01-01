@@ -72,6 +72,6 @@ Before build 1: a research note with sources on (a) when to drop weight after fa
   - Y7. A set never backs off below a weight it was just lifted at for the full reps asked, in either of the two missed sessions. It goes to that weight and those reps, even if that is less than 5% lighter.
   - Y8. Where the next real weight down is more than 10% lighter, the reps go down first and the weight stays. Two more misses on the lowered reps, and the weight goes down one step.
 - 2027-01-01, Tech & Web, readings of Y7 and Y8 (details VP did not spell out):
-  - Y7 looks at each set on its own: a second set that failed can still go lower than the first set's weight.
-  - Y8 asks for the best reps of the two missed sessions at that weight, at least one less than was asked, never under 6 (or the bottom of the range if that is lower). If that isn't possible, the weight goes down right away.
+  - Y7 looks at each set on its own: a second set that failed can still go lower than the first set's weight. It asks for no more reps than the top of the range. If the stack doesn't have that weight, the nearest real one is used.
+  - Y8 asks for the best reps logged at that weight in the two missed sessions (never an estimate), at least one less than was asked, never under 6 (or the bottom of the range if that is lower). If that isn't possible, the weight goes down right away.
   - Y8 takes reps off once per weight. If the lift misses twice again before it is back at the reps first asked, the weight goes down. Without this a stalled made-up lifter missed 40 of 60 sessions and never got lighter (16 of 60 before Y8, 23 with this).
