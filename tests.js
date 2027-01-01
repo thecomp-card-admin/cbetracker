@@ -110,40 +110,45 @@ test('machine top of range: all sets to next stack weight, back to bottom of ran
   near(L.liftScore(t.sets, 3), L.liftScore(fly.seed.sets, 3), 0.01, 'score holds level');
 });
 
-test('cable/DB top of range: one set moves up a weight and targets 6+', () => {
-  const curl = mkLift('curl', 'dumbbell', 3, 15, [12, 12, 12]);
-  const t = L.computeTarget(curl.seed.sets, curl);
-  eq(t.sets, [{ w: 20, r: 6 }, { w: 15, r: 12 }, { w: 15, r: 12 }]);
-  eq(t.kind, 'moveup');
+test('cable/DB top of range: a jump over 10% waits for the reps, then one set moves up and targets 6+', () => {
+  const curl = mkLift('curl', 'dumbbell', 3, 15, [12, 12, 12]); // 15 → 20 is 33%
+  eq(L.computeTarget(curl.seed.sets, curl), { sets: [{ w: 15, r: 13 }, { w: 15, r: 12 }, { w: 15, r: 12 }], kind: 'rep' });
+  const t = L.computeTarget(sets(15, [17, 12, 12]), curl); // 5 reps past the top
+  eq(t, { sets: [{ w: 20, r: 6 }, { w: 15, r: 12 }, { w: 15, r: 12 }], kind: 'moveup' });
   const ohf = mkLift('ohf', 'cable', 2, 12.5, [15, 15]);
-  eq(L.computeTarget(ohf.seed.sets, ohf).sets, [{ w: 17.5, r: 6 }, { w: 12.5, r: 15 }]);
+  eq(L.computeTarget(ohf.seed.sets, ohf).sets, sets(12.5, [16, 15]));
+  eq(L.computeTarget(sets(12.5, [20, 15]), ohf).sets, [{ w: 17.5, r: 6 }, { w: 12.5, r: 15 }]);
+  eq(L.computeTarget(sets(50, [12]), mkLift('x', 'dumbbell', 1, 50, [12])).sets, [{ w: 55, r: 6 }], '10% does not wait');
 });
 
-test('one set moved up: it climbs; at the top the next set moves', () => {
+test('one set moved up: it climbs; at the top the next set gets the reps, then moves', () => {
   const curl = mkLift('curl', 'dumbbell', 3, 15, [12, 12, 12]);
   eq(L.computeTarget([{ w: 20, r: 6 }, { w: 15, r: 12 }, { w: 15, r: 12 }], curl).sets, [{ w: 20, r: 7 }, { w: 15, r: 12 }, { w: 15, r: 12 }]);
-  eq(L.computeTarget([{ w: 20, r: 12 }, { w: 15, r: 12 }, { w: 15, r: 12 }], curl).sets, [{ w: 20, r: 12 }, { w: 20, r: 6 }, { w: 15, r: 12 }]);
-  eq(L.computeTarget(sets(20, [12, 12, 12]), curl).sets, [{ w: 25, r: 6 }, { w: 20, r: 12 }, { w: 20, r: 12 }]);
+  eq(L.computeTarget([{ w: 20, r: 12 }, { w: 15, r: 12 }, { w: 15, r: 12 }], curl).sets, [{ w: 20, r: 12 }, { w: 15, r: 13 }, { w: 15, r: 12 }]);
+  eq(L.computeTarget([{ w: 20, r: 12 }, { w: 15, r: 17 }, { w: 15, r: 12 }], curl).sets, [{ w: 20, r: 12 }, { w: 20, r: 6 }, { w: 15, r: 12 }]);
+  eq(L.computeTarget(sets(20, [15, 12, 12]), curl).sets, [{ w: 25, r: 6 }, { w: 20, r: 12 }, { w: 20, r: 12 }]);
 });
 
-test('full DB example: incline curl climbs 10s → 12s → moves a set to 20', () => {
+test('full DB example: incline curl climbs 10s → 12s, one set on to 17, then moves to 20', () => {
   const curl = mkLift('curl', 'dumbbell', 3, 15, [10, 10, 10]);
-  const reps = [[11, 10, 10], [11, 11, 10], [11, 11, 11], [12, 11, 11], [12, 12, 11], [12, 12, 12]];
+  const reps = [[11, 10, 10], [11, 11, 10], [11, 11, 11], [12, 11, 11], [12, 12, 11], [12, 12, 12],
+    [13, 12, 12], [14, 12, 12], [15, 12, 12], [16, 12, 12], [17, 12, 12]];
   const { R, targets } = simulate(curl, reps.map((r) => ({ reps: r })));
   eq(targets.map((t) => t.map((s) => s.r)), reps);
   eq(R.target.sets, [{ w: 20, r: 6 }, { w: 15, r: 12 }, { w: 15, r: 12 }]);
 });
 
-test('full cable example: overhead fly 10/10 → 15/15, then one set moves to 17.5', () => {
+test('full cable example: overhead fly 10/10 → 15/15, one set on to 20, then it moves to 17.5', () => {
   const ohf = mkLift('ohf', 'cable', 2, 12.5, [10, 10]);
   const logs = [];
   for (let a = 10, b = 10; !(a === 15 && b === 15);) { if (a <= b) a += 1; else b += 1; logs.push({ reps: [a, b] }); }
+  for (let a = 16; a <= 20; a++) logs.push({ reps: [a, 15] });
   const { R, targets } = simulate(ohf, logs);
-  eq(targets.length, 10);
+  eq(targets.length, 15);
+  eq(targets[14], sets(12.5, [20, 15]));
   eq(targets[0], sets(12.5, [11, 10]));
   eq(R.target.sets, [{ w: 17.5, r: 6 }, { w: 12.5, r: 15 }]);
-  near(L.liftScore(R.target.sets, 2), 19.875, 0.001, 'score still rises on the move-up');
-  near(L.liftScore(sets(12.5, [15, 15]), 2), 18.75, 0.001);
+  near(L.liftScore(R.target.sets, 2), 19.875, 0.001);
   const { R: R2 } = simulate(ohf, [...logs, { reps: [6, 15] }]);
   eq(R2.timeline[R2.timeline.length - 1].moveUp, true, 'move-up session flagged (skipped by Behind)');
   eq(R2.target.sets, [{ w: 17.5, r: 7 }, { w: 12.5, r: 15 }]);
@@ -158,7 +163,7 @@ test('first session at a new weight: baseline resets to that weight', () => {
 });
 
 test('moved-up set logged under 6 reps: target never drops below 6', () => {
-  const curl = mkLift('curl', 'dumbbell', 3, 15, [12, 12, 12]);
+  const curl = mkLift('curl', 'dumbbell', 3, 15, [17, 12, 12]);
   const { R } = simulate(curl, [{ w: [20, 15, 15], reps: [4, 12, 12] }]);
   eq(R.timeline[0].hit, false);
   eq(R.target.sets, [{ w: 20, r: 6 }, { w: 15, r: 12 }, { w: 15, r: 12 }]);
@@ -969,7 +974,7 @@ test('stack: "11+5.5" expands to the real cable pins; lists and runs mix; junk i
 });
 
 test('stack: cable at the top of the range moves to the next pin (16.5), never 16 or 12', () => {
-  const fly = mkLift('fly', 'cable', 2, 11, [15, 15], { stack: '11+5.5' });
+  const fly = mkLift('fly', 'cable', 2, 11, [20, 15], { stack: '11+5.5' });
   eq(L.computeTarget(fly.seed.sets, fly).sets, [{ w: 16.5, r: 6 }, { w: 11, r: 15 }]);
   eq(L.computeTarget(fly.seed.sets, fly).kind, 'moveup');
 });
@@ -982,9 +987,9 @@ test('stack: an off-stack best (12) is prescribed at a real weight (11)', () => 
 
 test('stack: gym default from Settings applies to cable lifts; a lift\'s own stack wins', () => {
   const S2 = { ...S, stacks: { cable: '11+5.5' } };
-  const a = mkLift('a', 'cable', 1, 11, [15]);
+  const a = mkLift('a', 'cable', 1, 11, [20]);
   eq(L.computeTarget(a.seed.sets, a, S2).sets, [{ w: 16.5, r: 6 }]);
-  const b = mkLift('b', 'cable', 1, 10, [15], { stack: '10+2.5' });
+  const b = mkLift('b', 'cable', 1, 10, [20], { stack: '10+2.5' });
   eq(L.computeTarget(b.seed.sets, b, S2).sets, [{ w: 12.5, r: 6 }]);
   const c = mkLift('c', 'plate', 1, 50, [10]); // plate-loaded never uses a stack
   eq(L.computeTarget(c.seed.sets, c, S2).sets, [{ w: 52.5, r: 10 }]);
@@ -1067,6 +1072,198 @@ test('clean gate: sessions saved before v2.2 (no cleanGate flag) never gate; the
   const it = { kind: 'session', sessionId: 'x', date: '2026-12-19', ts: 0, unclean: true, bw: null, tags: [],
     entry: { liftId: 'row', status: 'done', target: [{ w: 50, r: 11 }], prescribed: 1, work: [{ w: 50, r: 11, done: true }] } };
   eq(L.replayLift(row, [it], { ...S, cleanGate: false }).baseline, [{ w: 50, r: 11 }]);
+});
+
+// ================================================================= PROGRESSION FROM v2.7: back-off, jumps, own weights, warm-ups
+
+/** Sessions as v2.7 saves them. did(target, i) → the sets done; default: the target. */
+function run27(lift, n, did, items = [], settings = S) {
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const before = L.replayLift(lift, items, settings), target = before.target.sets;
+    const x = did ? did(target, i, before) : {};
+    const work = x.work || target.map((s) => ({ ...s, done: true }));
+    const k = items.length;
+    items.push({ kind: 'session', sessionId: `n${k}`, date: L.addDays('2027-01-02', k * 3), ts: k * 10, tags: x.tags || [], marked: x.marked !== false, bw: x.bw ?? null, unclean: !!x.unclean,
+      entry: { liftId: lift.id, status: 'done', held: false, target: x.target || target, prescribed: lift.sets, work, ramp: x.ramp || [], drop: [] } });
+    const R = L.replayLift(lift, items, settings);
+    out.push({ target, work, R, hit: R.timeline[R.timeline.length - 1].hit });
+  }
+  return { out, items, R: L.replayLift(lift, items, settings) };
+}
+const at = (pairs) => pairs.map(([w, r]) => ({ w, r }));
+const didSets = (pairs) => at(pairs).map((s) => ({ ...s, done: true }));
+const offOf = (lift, t, a, b = a) => L.backOff([{ target: at(t), work: didSets(a) }, { target: at(t), work: didSets(b) }], lift).sets;
+
+test('back-off: worked examples', () => {
+  const pl = mkLift('p', 'plate', 2, 180, [10, 10]), T = [[182.5, 10], [182.5, 10]];
+  eq(offOf(pl, T, [[182.5, 8], [182.5, 8]]), at([[172.5, 10], [172.5, 10]]));
+  eq(offOf(pl, T, [[182.5, 10], [182.5, 9]]), at([[182.5, 10], [172.5, 10]]), 'only the set that missed');
+  eq(offOf(pl, T, [[182.5, 4], [182.5, 4]]), at([[165, 7], [165, 7]]), 'far off: 10%, reps rebuilt');
+  eq(offOf(pl, [[200, 9], [180, 10]], [[200, 7], [180, 10]]), at([[185, 10], [180, 10]]));
+  eq(offOf(mkLift('m', 'machine', 2, 100, [10, 10], { stack: '70, 77.5, 85, 92.5, 100' }), [[100, 10], [100, 10]], [[100, 6], [100, 6]]), at([[92.5, 8], [92.5, 8]]), 'a real weight inside 5 to 10%');
+  eq(offOf(mkLift('c', 'cable', 2, 11, [15, 15], { stack: '11+5.5' }), [[16.5, 6], [11, 20]], [[16.5, 4], [11, 20]]), at([[11, 20], [11, 20]]), 'no weight in the band: one pin down');
+});
+
+test('back-off: nothing lighter means fewer reps; nothing logged takes the smallest drop; bodyweight counts your bodyweight', () => {
+  eq(offOf(mkLift('c', 'cable', 1, 11, [15], { stack: '11+5.5' }), [[11, 15]], [[11, 9]]), at([[11, 13]]));
+  eq(offOf(mkLift('p', 'plate', 2, 100, [10, 10]), [[100, 10], [100, 10]], [[100, 10]]), at([[100, 10], [95, 10]]));
+  const pu = mkLift('pu', 'bodyweight', 1, 25, [10], { bodyweight: true });
+  eq(L.backOff([1, 2].map(() => ({ target: at([[25, 10]]), work: didSets([[25, 8]]), offset: 200 })), pu).sets, at([[10, 10]]), '225 → 210 in all');
+});
+
+test('back-off: two misses in a row do it by itself, the lowered target repeats until it is hit, then it climbs', () => {
+  const p = mkLift('p', 'plate', 2, 180, [10, 10]);
+  const miss = (t) => ({ work: t.map((s) => ({ w: s.w, r: s.r - 2, done: true })) });
+  const { out, items } = run27(p, 2, miss);
+  eq(out[0].R.target.sets, at([[182.5, 10], [182.5, 10]]), 'one miss: the same target again');
+  eq(out[0].R.backoff, null);
+  eq(out[1].R.target, { sets: at([[172.5, 10], [172.5, 10]]), kind: 'stepback' });
+  eq(out[1].R.backoff.drops[0], { from: { w: 182.5, r: 10 }, to: { w: 172.5, r: 10 } });
+  eq(out[1].R.suggestion, null);
+  const again = run27(p, 1, miss, items.slice());
+  eq(again.R.target.sets, at([[172.5, 10], [172.5, 10]]), 'missed once: repeats');
+  ok(run27(p, 2, miss, items.slice()).R.target.sets.every((s) => s.w < 172.5), 'missed twice: lowered again');
+  const hit = run27(p, 1, null, items.slice());
+  eq(hit.R.target.sets, at([[175, 10], [175, 10]]));
+  eq(hit.R.backoff, null);
+});
+
+test('back-off: a different set short each time still counts as two; a hit, a skip or "not clean" in between', () => {
+  const p = mkLift('p', 'plate', 2, 177.5, [10, 10]);
+  const short = (k) => (t) => ({ work: t.map((s, i) => ({ w: s.w, r: s.r - (i === k ? 2 : 0), done: true })) });
+  // heaviest first and more reps first: the short set always counts as the lighter-scoring one
+  eq(run27(p, 2, (t, i) => short(i)(t)).R.target.kind, 'stepback');
+  const mix = mkLift('x', 'plate', 2, 180, [10, 10]), T = at([[190, 10], [180, 10]]);
+  eq(L.backOff([{ target: T, work: didSets([[190, 8], [180, 10]]) }, { target: T, work: didSets([[190, 10], [180, 8]]) }], mix).sets, at([[190, 10], [170, 10]]), 'no set missed twice: the one short last time');
+  eq(run27(p, 3, (t, i) => (i === 1 ? {} : short(0)(t))).R.backoff, null, 'a hit restarts the count');
+  const u = run27(p, 3, (t, i) => (i === 1 ? { unclean: true } : short(0)(t)));
+  eq(u.R.target.kind, 'stepback', 'not clean: neither a hit nor a miss');
+});
+
+test('the lat pulldown case: one heavier first set never drags the other up, and the lift backs off after the second miss', () => {
+  const lat = mkLift('lat', 'plate', 2, 180, [10, 10]);
+  const can = [246, 243]; // what this made-up lifter can do, as an estimated max per set
+  const { out } = run27(lat, 14, (t, i) => ({ work: i === 0 ? didSets([[200, 8], [180, 10]])
+    : t.map((s, k) => ({ w: s.w, r: Math.min(s.r, Math.max(1, Math.floor(30 * ((can[k] * (1 + i * 0.002)) / s.w - 1) + 1e-9))), done: true })) }));
+  eq(out[1].target, at([[200, 9], [180, 10]]));
+  eq(out[2].target, at([[190, 10], [180, 10]]));
+  ok(out.filter((x) => !x.hit).length <= 8, 'v2.6 missed 14 of 14');
+});
+
+test('"Keep the weight": the old target comes back, the count restarts, and it reads the same on every device', () => {
+  const p = mkLift('p', 'plate', 2, 180, [10, 10]);
+  const miss = (t) => ({ work: t.map((s) => ({ w: s.w, r: s.r - 2, done: true })) });
+  const { items } = run27(p, 2, miss);
+  const kept = [...items, { kind: 'event', type: 'dismiss', liftId: 'p', ts: 999, date: '2027-01-06' }];
+  const K = L.replayLift(p, kept);
+  eq(K.target.sets, at([[182.5, 10], [182.5, 10]]));
+  eq([K.backoff, K.missStreak, K.baseline], [null, 0, at([[180, 10], [180, 10]])]);
+  eq(JSON.stringify(L.replayLift(p, JSON.parse(JSON.stringify(kept)))), JSON.stringify(K));
+  const one = { ...items[0], sessionId: 'z', ts: 1999, date: '2027-02-01', entry: { ...items[0].entry, target: K.target.sets } };
+  eq(L.replayLift(p, [...kept, one]).target.sets, K.target.sets, 'one more miss: still kept');
+  eq(L.replayLift(p, [...kept, one, { ...one, sessionId: 'y', ts: 2999, date: '2027-02-04' }]).target.kind, 'stepback');
+  eq(L.replayLift(p, [...kept, { ...one, entry: { ...one.entry, work: didSets([[182.5, 10], [182.5, 10]]) } }]).target.sets, at([[185, 10], [185, 10]]));
+});
+
+test('misses saved before v2.7 never back a lift off, also when old and new sessions are mixed', () => {
+  const p = mkLift('p', 'plate', 2, 180, [10, 10]);
+  const miss = (marked) => (t) => ({ marked, work: t.map((s) => ({ w: s.w, r: s.r - 2, done: true })) });
+  const old = run27(p, 4, miss(false));
+  eq(old.R.target.sets, at([[182.5, 10], [182.5, 10]]));
+  eq(old.R.suggestion.kind, 'lighter', 'the old choice is still offered');
+  const one = run27(p, 1, miss(true), old.items.slice());
+  eq([one.R.backoff, one.R.suggestion], [null, null]);
+  eq(one.R.target.sets, at([[182.5, 10], [182.5, 10]]));
+  eq(run27(p, 1, miss(false), one.items.slice()).R.backoff, null);
+  eq(run27(p, 2, miss(true), old.items.slice()).R.target.kind, 'stepback');
+});
+
+test('jumps: reps needed before a step over 10%', () => {
+  const need = (eqp, w, nw) => { const l = mkLift('x', eqp, 1, w, [1]); let r = 1; while (!L.bigStepOk({ w, r }, nw, l, S, 6)) r += 1; return r; };
+  eq([[11, 16.5], [16.5, 22], [22, 27.5]].map(([a, b]) => need('cable', a, b)), [20, 18, 15]);
+  eq([[10, 15], [15, 20], [20, 25], [25, 30]].map(([a, b]) => need('dumbbell', a, b)), [17, 17, 15, 14]);
+  eq(need('machine', 100, 110), 1);
+  eq(L.bigStepOk({ w: 0, r: 1 }, 2.5, mkLift('calf', 'plate', 1, 0, [10], { base: 5 }), S, 6), true, 'a base weight is a guess: as before');
+});
+
+test('own weights: machines and plates move together, each set from its own weight', () => {
+  const pl = mkLift('p', 'plate', 2, 180, [10, 10]), m = mkLift('m', 'machine', 2, 60, [10, 10]);
+  eq(L.computeTarget(at([[200, 10], [180, 10]]), pl).sets, at([[202.5, 10], [182.5, 10]]));
+  eq(L.computeTarget(at([[200, 8], [180, 10]]), pl).sets, at([[200, 9], [180, 10]]));
+  eq(L.computeTarget(at([[60, 12], [40, 12]]), m).sets, at([[65, 10], [45, 6]]), 'a big jump lands on 6');
+  eq(L.computeTarget(at([[60, 12], [20, 12]]), m).sets, at([[60, 12], [20, 13]]), 'the rep goes to the set that holds the jump up');
+});
+
+test('after a miss no set is asked for more than both the missed target and what was lifted (6,000 made-up sessions)', () => {
+  let seed = 11, bad = 0, flagged = 0, lowered = 0;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  for (let h = 0; h < 200; h++) {
+    const eqp = ['plate', 'machine', 'barbell', 'cable', 'dumbbell'][h % 5], n = 1 + (h % 4), w0 = 40 + 5 * Math.floor(rnd() * 25);
+    const d = L.equipmentDefaults(eqp), lf = mkLift('x', eqp, n, w0, Array.from({ length: n }, () => d.repMin), eqp === 'cable' ? { stack: '11+5.5' } : {});
+    const items = [], max = w0 * (1 + (d.repMin + 1) / 30), pins = L.stackFor(lf, S);
+    let P = L.replayLift(lf, items);
+    for (let i = 0; i < 30; i++) {
+      const t = P.target.sets, now = max * (1 + i * 0.002) * (0.97 + rnd() * 0.05), reps = (w) => Math.max(1, Math.floor(30 * (now / w - 1) + 1e-9));
+      if (pins && !t.every((s) => pins.includes(s.w))) bad += 1;
+      const work = t.map((s) => ({ w: s.w, r: Math.min(s.r, reps(s.w)), done: true }));
+      if (rnd() < 0.08) { const w = t[0].w + 2 * lf.increment; work[0] = { w, r: reps(w), done: true }; }
+      items.push({ kind: 'session', marked: true, sessionId: `s${i}`, date: L.addDays('2027-01-02', i * 4), ts: i, tags: [], entry: { status: 'done', prescribed: n, target: t, work, ramp: [], drop: [] } });
+      const was = P; P = L.replayLift(lf, items);
+      const x = P.timeline[i];
+      if (was.backoff) { lowered += 1; if (x.behind) flagged += 1; }
+      if (!x.hit) { const did = L.heavyFirst(work); if (P.target.sets.some((s, j) => s.w > t[j].w + 1e-9 && s.w > did[j].w + 1e-9)) bad += 1; }
+    }
+  }
+  eq(bad, 0);
+  ok(lowered > 300, `back-off sessions: ${lowered}`);
+  eq(flagged, 0, 'a session on a lowered target never flags Behind');
+});
+
+test('no lift stalls: when every target is hit, the weights keep going up', () => {
+  for (const eqp of ['machine', 'plate', 'barbell', 'cable', 'dumbbell']) for (const [a, b] of [[10, 10], [15, 10], [60, 10], [60, 40], [100, 100], [150, 60]]) {
+    const r = L.equipmentDefaults(eqp).repMin, lf = mkLift('x', eqp, 2, [a, b], [r, r]);
+    let same = 0, was = '';
+    run27(lf, 60).out.forEach(({ target }) => { const w = target.map((s) => s.w).join(); same = w === was ? same + 1 : 0; was = w; ok(same < 30, `${eqp} ${a}/${b} stuck at ${w}`); });
+  }
+});
+
+test('warm-ups: one at full working weight and reps counts as a working set, a lighter one never does', () => {
+  const p = mkLift('p', 'plate', 2, 100, [10, 10]);
+  const ramp = (w, r, d = true) => [{ w: 45, r: 10, done: true }, { w, r, done: d }];
+  const T = at([[102.5, 10], [102.5, 10]]);
+  eq(L.countedRamp(ramp(102.5, 10), T).length, 1);
+  eq([ramp(100, 12), ramp(102.5, 9), ramp(102.5, 10, false), ramp(null, 10)].map((x) => L.countedRamp(x, T).length), [0, 0, 0, 0]);
+  eq(L.countedRamp(ramp(50, 10), []).length, 0);
+  // the warm-up plus one good set completes a 2-set target; the unfinished set is not hidden
+  const half = { ramp: ramp(102.5, 10), work: [...didSets([[102.5, 10]]), { w: 102.5, r: 10, done: false }] };
+  const R = run27(p, 1, () => half).R;
+  eq([R.timeline[0].hit, R.target.sets], [true, at([[105, 10], [105, 10]])]);
+  eq(run27(p, 1, () => ({ ...half, ramp: ramp(90, 10) })).R.timeline[0].hit, false);
+  eq(run27(p, 1, () => ({ ...half, marked: false })).R.timeline[0].hit, false, 'saved before v2.7: as it was');
+  near(run27(p, 1, () => half).R.timeline[0].score, L.epley(102.5, 10));
+});
+
+test('Behind: a back-off turns it off, and that is no comeback', () => {
+  const b = L.behindSeries([...Array(3).fill({ score: 100, number: 100 }), { score: 90, number: 100 }, { score: 90, number: 100 }, { score: 88, number: 97, lowered: true }, { score: 90, number: 96 }]);
+  eq(b.map((x) => x.behind), [false, false, false, false, true, false, false]);
+});
+
+test('the rules mark: read from the session or the lift; an edited old session keeps the old rules', () => {
+  eq([L.isMarked({ rules: 27 }), L.isMarked({}), L.isMarked(null), L.isMarked({ rules: 26 })], [true, false, false, false]);
+  const p = mkLift('p', 'plate', 2, 180, [10, 10]);
+  const ses = (i, on) => ({ id: `s${i}`, date: L.addDays('2027-01-02', i * 3), finishedAt: i + 1, tags: [], effort: { clean: true }, ...(on === 's' ? { rules: 27 } : {}),
+    lifts: [{ liftId: 'p', status: 'done', target: at([[182.5, 10], [182.5, 10]]), prescribed: 2, work: didSets([[182.5, 8], [182.5, 8]]), ramp: [], drop: [], ...(on === 'l' ? { rules: 27 } : {}) }] });
+  const next = (on) => L.analyze({ routine: { days: [], lifts: { p } }, sessions: [ses(0, on), ses(1, on)], events: [] }, '2027-02-01').perLift.p.target.kind;
+  eq([next('s'), next('l'), next('')], ['stepback', 'stepback', 'moveup']);
+});
+
+test('an old session is judged by what its best asked for then, also with a weight the stack no longer has', () => {
+  const m = mkLift('m', 'machine', 2, [112, 109], [12, 10], { stack: '90+10' });
+  const asked = at([[110, 12], [110, 10]]); // v2.6: the lighter set (100 on this stack) caught up with the heavier one
+  eq(L.computeTarget(m.seed.sets, m, S, { old: true }).sets, asked);
+  const it = (marked) => [{ kind: 'session', marked, sessionId: 'a', date: '2026-12-20', ts: 1, tags: [], entry: { status: 'done', prescribed: 2, target: asked, work: asked.map((x) => ({ ...x, done: true })), ramp: [], drop: [] } }];
+  eq(L.replayLift(m, it(false)).baseline.map(({ w, r }) => ({ w, r })), asked);
 });
 
 // ---------------------------------------------------------------- run + report

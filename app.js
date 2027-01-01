@@ -690,7 +690,7 @@ function hitSet(s, t, off) {
   if (w === null || !(r > 0)) return false;
   return w >= t.w - 1e-9 && L.epley(w + off, r) >= L.epley(t.w + off, t.r) - 1e-9;
 }
-function setRow(id, kind, i, s, t, flag, label, off, next = false) {
+function setRow(id, kind, i, s, t, flag, label, off, next = false, counts = false) {
   let cls = `set ${kind}`;
   if (s.done) cls += ' done';
   if (next) cls += ' next';
@@ -698,15 +698,20 @@ function setRow(id, kind, i, s, t, flag, label, off, next = false) {
   if (h === true) cls += ' hit';
   if (h === false) cls += ' short';
   if (flag) cls += ' ch';
+  if (counts) cls += ' counts';
   const name = kind === 'work' ? `Set ${i + 1}` : kind === 'ramp' ? `Ramp ${i + 1}` : 'Drop set';
   return `<div class="${cls}" data-lift="${id}" data-kind="${kind}" data-i="${i}">
     <div class="stp"><button class="sb" data-act="step" data-f="w" data-d="-1" aria-label="${name}: less weight">−</button><input class="num" inputmode="decimal" autocomplete="off" data-f="w" value="${esc(s.w ?? '')}" aria-label="${name} weight"><button class="sb" data-act="step" data-f="w" data-d="1" aria-label="${name}: more weight">+</button></div>
     <span class="x">×</span>
     <div class="stp"><button class="sb" data-act="step" data-f="r" data-d="-1" aria-label="${name}: fewer reps">−</button><input class="num" inputmode="numeric" autocomplete="off" data-f="r" value="${esc(s.r ?? '')}" aria-label="${name} reps"><button class="sb" data-act="step" data-f="r" data-d="1" aria-label="${name}: more reps">+</button></div>
     <button class="done-btn" data-act="toggle-done" aria-pressed="${!!s.done}" aria-label="${name} ${s.done ? 'done' : 'not done'}">${s.done ? (flag ? '🏆' : '✓') : esc(label)}</button>
+    ${kind === 'ramp' ? '<span class="counts-note">Counts as a working set</span>' : ''}
   </div>`;
 }
-const draftWork = (dl) => dl.work.map((s) => ({ w: num(s.w), r: num(s.r), done: !!s.done }));
+const numSets = (sets) => sets.map((s) => ({ w: num(s.w), r: num(s.r), done: !!s.done }));
+const rampCounts = (dl, s) => L.countedRamp(numSets([s]), dl.target).length > 0;
+/** The sets that score: the working sets, plus a warm-up done at full working weight and reps. */
+const scoredSets = (dl) => [...L.countedRamp(numSets(dl.ramp), dl.target), ...numSets(dl.work)];
 /** Every prescribed working set ticked. */
 function liftComplete(id) {
   const dl = db.draft && db.draft.lifts[id];
@@ -714,13 +719,13 @@ function liftComplete(id) {
 }
 function liftHit(id) {
   const dl = db.draft.lifts[id];
-  return L.evaluateTarget(dl.target, draftWork(dl), L.offsetFor(lift(id), bwScore())).hit;
+  return L.evaluateTarget(dl.target, scoredSets(dl), L.offsetFor(lift(id), bwScore())).hit;
 }
 /** A finished lift folds to one line so the next lift is right there. Tap to reopen. */
 function doneCard(id) {
   const lf = lift(id), dl = db.draft.lifts[id], P = A.perLift[id];
   const star = focusNow().includes(id) ? '<span class="star" aria-label="Focus lift">★</span>' : '';
-  const work = draftWork(dl);
+  const work = scoredSets(dl);
   const off = L.offsetFor(lf, bwScore());
   const hit = liftHit(id);
   const sc = L.liftScore(work, dl.prescribed, off);
@@ -756,18 +761,18 @@ function liftCard(id) {
   const chText = !Number.isFinite(P.ch.heaviest) ? '–' : lf.bodyweight ? (P.ch.heaviest > 0 ? `BW+${fw(P.ch.heaviest)}` : 'BW') : `${fw(P.ch.heaviest)} lb`;
   const chSub = reps ? `${reps} reps @ ${lf.bodyweight ? (W > 0 ? `BW+${fw(W)}` : 'BW') : fw(W)}` : '';
   const kindTag = dl.held ? ' <span class="badge accent">held</span>'
-    : dl.kind === 'stepback' ? ' <span class="badge warn">↓ stepped back</span>'
+    : dl.kind === 'stepback' ? ' <span class="badge warn">↓ backed off</span>'
     : dl.kind === 'moveup' || dl.kind === 'catchup' ? ' <span class="badge accent">↑ weight</span>' : '';
   const meta = [L.EQUIPMENT_LABEL[lf.equipment], lf.repMin === lf.repMax ? `${lf.repMin} reps` : `${lf.repMin}–${lf.repMax} reps`,
     incLabel(lf), lf.perSide ? 'per side' : '', lf.bodyweight ? 'bodyweight + added' : '',
     !lf.bodyweight && lf.base ? `base ${fw(lf.base)} lb` : ''].filter(Boolean).join(' · ');
-  const today = L.chSession(P.ch, dl.work.map((s) => ({ ...s, w: num(s.w), r: num(s.r) })));
-  const flags = today.flags;
+  const scored = scoredSets(dl), today = L.chSession(P.ch, scored);
+  const flags = today.flags.slice(scored.length - dl.work.length);
   const heaviest = topHeaviest(today.events);
   const last = lastEntry(id);
   const lastSets = last && last.work ? L.heavyFirst(last.work.filter(L.isDone)) : [];
   const rows = [];
-  if (dl.ramp.length) rows.push('<div class="set-group-label">Ramp</div>', ...dl.ramp.map((s, i) => setRow(id, 'ramp', i, s, null, null, `R${i + 1}`, off)));
+  if (dl.ramp.length) rows.push('<div class="set-group-label">Ramp</div>', ...dl.ramp.map((s, i) => setRow(id, 'ramp', i, s, null, null, `R${i + 1}`, off, false, rampCounts(dl, s))));
   if (dl.ramp.length || dl.drop.length) rows.push('<div class="set-group-label">Working</div>');
   const nextI = dl.work.findIndex((s) => !s.done);
   rows.push(...dl.work.map((s, i) => setRow(id, 'work', i, s, dl.target[i], flags[i], String(i + 1), off, i === nextI)));
@@ -810,8 +815,8 @@ function platesHTML(lf, sets) {
 function liveHTML(id) {
   const lf = lift(id), dl = db.draft.lifts[id], P = A.perLift[id];
   const off = L.offsetFor(lf, bwScore());
-  const work = dl.work.map((s) => ({ w: num(s.w), r: num(s.r), done: !!s.done }));
-  const n = work.filter(L.isDone).length;
+  const work = scoredSets(dl);
+  const n = dl.work.filter((s) => s.done).length;
   if (!n) return `${plural(dl.prescribed, 'working set')}`;
   if (n < dl.prescribed) return `${n}/${dl.prescribed} sets done`;
   const sc = L.liftScore(work, dl.prescribed, off);
@@ -819,8 +824,21 @@ function liveHTML(id) {
   const vs = P.number > 0 ? (sc / P.number - 1) * 100 : null;
   return `${hit ? '<span class="up">✓ target</span>' : '<span class="down">✗ target</span>'} · Score <b>${f1(sc)}</b> (${pct(vs)})`;
 }
+/** "182.5 → 172.5" for a back-off; reps when nothing lighter exists. */
+function dropText(b) {
+  const one = ({ from, to }) => (from.w === to.w ? `${fw(from.w)} × ${from.r} → × ${to.r}` : `${fw(from.w)} → ${fw(to.w)} lb`);
+  return [...new Set(b.drops.map(one))].join(', ');
+}
+const keepText = (b) => `Keep ${[...new Set(b.drops.map((x) => fw(x.from.w)))].join(' and ')} lb`;
+function backoffHTML(id, b) {
+  const started = workDone(db.draft.lifts[id]);
+  return `<div class="suggest"><b>Backed off: ${esc(dropText(b))}.</b> You missed the target two sessions in a row. This target repeats until you hit it.
+    <div class="chips">${b.misses.map((m) => `<span class="chip static">${esc(`${dLabel(m.date)}: ${m.tags.length ? m.tags.map((t) => L.TAG_LABEL[t]).join(', ') : 'missed'}`)}</span>`).join('')}</div>
+    ${started ? '' : `<div class="btn-row"><button class="btn sm" data-act="sb-dismiss" data-id="${id}">${esc(keepText(b))}</button></div>`}</div>`;
+}
 function suggestHTML(id) {
   const P = A.perLift[id];
+  if (P.backoff) return backoffHTML(id, P.backoff);
   const s = P.suggestion;
   if (!s) return '';
   const next = L.computeTarget(s.sets, lift(id), A.settings).sets;
@@ -878,6 +896,7 @@ function patchCard(id) {
     row.classList.toggle('hit', h === true);
     row.classList.toggle('short', h === false);
   });
+  card.querySelectorAll('.set.ramp').forEach((row) => row.classList.toggle('counts', rampCounts(dl, dl.ramp[+row.dataset.i])));
   const live = document.getElementById(`live-${id}`);
   if (live) live.innerHTML = liveHTML(id);
   patchHero();
@@ -977,7 +996,7 @@ function everyTargetHit() {
     const dl = d.lifts[id];
     if (dl.skipped) return false;
     const off = L.offsetFor(lift(id), bwScore());
-    return L.evaluateTarget(dl.target, dl.work.map((s) => ({ w: num(s.w), r: num(s.r), done: !!s.done })), off).hit;
+    return L.evaluateTarget(dl.target, scoredSets(dl), off).hit;
   });
 }
 function finishHTML() {
@@ -985,7 +1004,7 @@ function finishHTML() {
   const d = db.draft;
   const ids = draftIds();
   const didSkip = ids.filter((id) => d.lifts[id].skipped && workDone(d.lifts[id])), willSkip = ids.filter((id) => !workDone(d.lifts[id]));
-  const partial = ids.filter((id) => !d.lifts[id].skipped && workDone(d.lifts[id]) && d.lifts[id].work.filter((s) => s.done).length < d.lifts[id].prescribed);
+  const partial = ids.filter((id) => !d.lifts[id].skipped && workDone(d.lifts[id]) && scoredSets(d.lifts[id]).filter((s) => s.done).length < d.lifts[id].prescribed);
   const check = (k, text, sub = '') => `<button class="check ${f[k] ? 'on' : ''}" data-act="fin-check" data-k="${k}" aria-pressed="${!!f[k]}">
       <span class="box">✓</span><span>${text}${sub ? `<span class="hint small" style="display:block">${sub}</span>` : ''}</span><span class="yn">${f[k] ? 'Yes' : 'No'}</span></button>`;
   return `<div class="sheet-h"><h2>Finish session</h2><button class="btn sm ghost" data-act="close-sheet">Cancel</button></div>
@@ -1023,12 +1042,12 @@ async function saveSessionOnce(tries = 0) {
     const status = dl.skipped || !work.some((s) => s.done) ? 'skipped' : 'done';
     lifts.push({
       liftId: id, name: draftName(id), status, held: !!dl.held, target: deep(dl.target), prescribed: dl.prescribed,
-      work: work.some((s) => s.done) ? work : [], ramp: clean(dl.ramp), drop: clean(dl.drop),
+      work: work.some((s) => s.done) ? work : [], ramp: clean(dl.ramp), drop: clean(dl.drop), rules: L.RULES,
     });
   }
   const session = {
     id: d.id, date: d.date, startedAt: d.startedAt, finishedAt: Date.now(), dayId: d.dayId, dayName: day.name,
-    bw: bwNow(), tags: f.tags.slice(), note: f.note.trim(), cleanGate: true,
+    bw: bwNow(), tags: f.tags.slice(), note: f.note.trim(), cleanGate: true, rules: L.RULES,
     effort: { clean: !!f.clean, nearFailure: !!f.nearFailure, attempted: !!f.attempted }, lifts,
   };
   let had;
@@ -1187,6 +1206,8 @@ function reviewHTML(inSheet) {
     : '<p class="hint small">Shows once a tag has 3+ sessions.</p>';
   const sugg = R.suggestions.length ? R.suggestions.map((sg) => `<li><span>${starName(sg.liftId)}<span class="hint small" style="display:block">Step back → ${esc(fs(L.computeTarget(sg.sets, lift(sg.liftId), A.settings).sets))}</span></span>
       <span class="btn-row" style="margin:0;flex:0 0 auto"><button class="btn sm primary" data-act="sb-accept" data-id="${sg.liftId}">Accept</button><button class="btn sm" data-act="sb-dismiss" data-id="${sg.liftId}">Dismiss</button></span></li>`).join('') : '';
+  const backs = R.backoffs.map((b) => `<li><span>${starName(b.liftId)}<span class="hint small" style="display:block">Backed off: ${esc(dropText(b))}</span></span>
+      <span class="btn-row" style="margin:0;flex:0 0 auto"><button class="btn sm" data-act="sb-dismiss" data-id="${b.liftId}">${esc(keepText(b))}</button></span></li>`).join('');
   const spark = sparkline(e.series.map((x) => x.effort));
   return `${inSheet ? '' : `<div class="title-row"><h1>Review</h1><span class="muted small">${due ? 'Due' : db.meta.lastReviewAt ? `Last: ${dLabel(db.meta.lastReviewAt)}` : ''}</span></div>`}
     <p class="hint">${dLabel(R.from)} – ${dLabel(R.to)}. Riley met with the team every two weeks. Nobody got to explain away a bad stretch.</p>
@@ -1208,7 +1229,7 @@ function reviewHTML(inSheet) {
     </div>
     <h2>Context</h2>${ctx}
     <h2>Decisions</h2>
-    ${sugg ? `<ul class="list">${sugg}</ul>` : '<p class="hint small">No step-back suggestions pending.</p>'}
+    ${sugg || backs ? `<ul class="list">${backs}${sugg}</ul>` : '<p class="hint small">No lift has backed off.</p>'}
     <button class="btn" data-act="go-editor">Change the plan</button>
     ${R.backupDue ? `<div class="banner warn" style="margin-top:14px"><span class="ico">💾</span><div class="grow">Last backup: ${R.backupAge === null ? 'never' : `${plural(R.backupAge, 'day')} ago`}. Export one so a lost phone doesn't cost you your history.</div><button class="btn sm" data-act="export">Export</button></div>` : ''}
     <div style="margin-top:18px"><button class="btn primary big" data-act="mark-reviewed">${inSheet ? 'Done: mark reviewed' : 'Mark reviewed'}</button></div>`;
@@ -1842,8 +1863,9 @@ async function showHubStatus() {
 }
 function aboutPage() {
   return `${backBtn()}<h1>How CBE works</h1>
-    <div class="card"><p><b>Every session:</b> each lift's target is one small step past your best at your current weight. Hit it and your best moves up. Miss and your best holds, so the target repeats. After 3 misses in a row you get a step-back suggestion.</p>
-    <p><b>Weight before reps:</b> once your reps show you can already handle the next real weight (with a rep to spare), the target moves the weight instead of asking for more reps. The top of the rep range is the latest it waits. Targets only use weights your equipment has (Settings → Weight stacks).</p>
+    <div class="card"><p><b>Every session:</b> each lift's target is one small step past your best at your current weight. Hit it and your best moves up. Miss and your best holds, so the target repeats. Miss two sessions in a row and the sets you missed go 5 to 10% lighter by themselves (at least one real step), until you hit that. "Keep" on the lift undoes it.</p>
+    <p><b>Sets:</b> every working set keeps its own weight, so a heavier first set never pulls the others up. Warm-ups don't score, unless one is done at your working weight and reps: then it counts as a working set. Drop sets are logged, never scored.</p>
+    <p><b>Weight before reps:</b> once your reps show you can already handle the next real weight (with a rep to spare), the target moves the weight instead of asking for more reps. The top of the rep range is the latest it waits. A jump of more than 10% waits longer: until your reps show you can do 6 there, or 5 reps past the top. Targets only use weights your equipment has (Settings → Weight stacks).</p>
     <p><b>Form gate:</b> answer No to "clean reps, full range of motion" and the session still scores, but no best moves up, no target counts and no career best is recorded. Reps only count toward progress when they're good reps.</p>
     <p><b>Lift score</b> = average Epley estimate (load × (1 + reps/30)) across your working sets. A skipped set counts as 0.</p>
     <p><b>Your number</b> = the mean of your last ${A.settings.numberWindow} lift scores. <b>Session rating</b> = 1000 × average(lift score ÷ number). 1000 is a normal day.</p>
@@ -2024,8 +2046,8 @@ const ACT = {
       if (c.kind === 'work' || c.kind === 'ramp') startRest();
       if (c.kind === 'work') {
         const P = A.perLift[c.id];
-        const res = L.chSession(P.ch, c.dl.work.map((s) => ({ ...s, w: num(s.w), r: num(s.r) })));
-        const ev = res.events.find((e) => e.set === c.i);
+        const scored = scoredSets(c.dl), res = L.chSession(P.ch, scored);
+        const ev = res.events.find((e) => e.set === c.i + scored.length - c.dl.work.length);
         if (ev) {
           celebrate(c.id, c.i, ev.type === 'heaviest');
           // Clank's band on the card says it for a new heaviest; the toast steps in when the lift folds away
@@ -2080,9 +2102,11 @@ const ACT = {
     refreshCurrent();
   },
   async 'sb-dismiss'(el) {
-    const id = el.dataset.id;
+    const id = el.dataset.id, was = A.perLift[id] && A.perLift[id].backoff;
     db.events.push({ id: uid(), type: 'dismiss', liftId: id, ts: Date.now(), date: todayStr() });
-    await saveKV('events'); recompute(); toast('Dismissed. It comes back after 3 more misses.'); refreshCurrent();
+    await saveKV('events'); recompute();
+    if (db.draft && db.draft.lifts[id]) { syncDraft(); saveDraftNow(); }
+    toast(was ? `Kept. ${liftName(id)} target: ${fs(A.perLift[id].target.sets)}` : 'Dismissed. Two more misses and it backs off by itself.'); refreshCurrent();
   },
   finish() {
     if (!draftHasDone() || !Object.values(db.draft.lifts).some((dl) => !dl.skipped && workDone(dl))) { toast('Mark at least one working set done first'); return; }

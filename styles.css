@@ -188,6 +188,9 @@ body::before, .sheet::before {
 .set.ramp .num, .set.drop .num, .set.ramp .sb, .set.drop .sb { height: 38px; font-size: 16px; font-weight: 600; }
 .set.ramp .done-btn, .set.drop .done-btn { height: 40px; font-size: 12px; }
 .set.ramp.done .done-btn, .set.drop.done .done-btn { font-size: 17px; }
+.counts-note { display: none; grid-column: 1 / -1; font-size: 12px; font-weight: 600; color: var(--text-2); padding: 0 4px 2px; }
+.set.ramp.counts { opacity: 1; }
+.set.ramp.counts .counts-note { display: block; }
 .set-group-label { font-size: 12px; color: var(--muted); margin: 6px 4px 0; text-transform: uppercase; letter-spacing: 0.06em; }
 .lift-foot { display: flex; align-items: center; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
 .lift-foot .btn { min-height: 38px; padding: 0 12px; font-size: 14px; }

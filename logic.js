@@ -31,13 +31,22 @@ export const DEFAULT_SETTINGS = {
   slipRecent: 3,         // sessions in the "recent" effort window
   slipNormMax: 12,       // max sessions in the effort norm
   moveUpReps: 6,         // a set that just moved up a weight targets 6+
-  missesForStepBack: 3,  // missed targets in a row before a step-back suggestion
+  missesForBackOff: 2,   // missed targets in a row before a lift backs off by itself (sessions saved from v2.7)
+  backOffMin: 5,         // a back-off is 5 to 10% lighter, at least one real step
+  backOffMax: 10,
+  bigStepPct: 10,        // a jump over 10% waits for the reps
+  bigStepReps: 5,        // ... or for this many reps past the top of the range
+  missesForStepBack: 3,  // sessions saved before v2.7: missed targets in a row before a step-back suggestion
   stepBackPct: 10,       // ~10% lighter
   cbePct: 1,             // +1% = Career Best Effort
   reviewDays: 14,        // team review cadence
   backupDays: 14,        // backup reminder age
   cleanGate: true,       // a session marked not clean (reps/ROM) can't raise a best (sessions saved from v2.2)
 };
+
+/** Written on every session saved from v2.7, and on each lift in it. Older sessions have none and keep the rules they were lifted under. */
+export const RULES = 27;
+export const isMarked = (x) => !!x && Number(x.rules) >= RULES;
 
 export function family(equipment) {
   return equipment === 'plate' || equipment === 'machine' || equipment === 'barbell' ? 'together' : 'single';
@@ -226,52 +235,128 @@ export function normalizeSets(sets, n) {
   return s;
 }
 
+/** More than 10% up. Bodyweight lifts and lifts with a base weight never count as one: what they really load is a guess. */
+function isBigStep(w, nw, lift, settings) {
+  if (lift.bodyweight || lift.equipment === 'bodyweight' || Number(lift.base) > 0) return false;
+  return nw > w * (1 + settings.bigStepPct / 100) + EPS;
+}
+
 /**
- * Today's target = one step above the baseline (best at current weight).
+ * May a set go to the next weight `nw`? A jump of 10% or less: yes. A bigger one (light dumbbells, low cable pins) waits
+ * until the set's reps predict `reps` at the new weight, or until it is 5 reps past the top of its range.
+ */
+export function bigStepOk(set, nw, lift, settings, reps) {
+  return !isBigStep(set.w, nw, lift, settings) || set.r >= lift.repMax + settings.bigStepReps || epley(set.w, set.r) >= epley(nw, reps) - EPS;
+}
+
+/**
+ * Today's target = one step above the baseline (best at current weight). Every set keeps its own weight.
  * lift: { equipment, sets, repMin, repMax, increment }
+ * stay: true = reps may go up, no weight does (afterMiss).
+ * old: true for a session saved before v2.7: what its best asked for then (kind 'catchup' only exists there).
  * Returns { sets: [{w,r}] (heaviest first), kind: 'rep'|'moveup'|'catchup' }.
  */
-export function computeTarget(baseline, lift, settings = DEFAULT_SETTINGS) {
+export function computeTarget(baseline, lift, settings = DEFAULT_SETTINGS, { stay = false, old = false } = {}) {
   const n = lift.sets;
   const { repMin, repMax } = lift;
   const stack = stackFor(lift, settings);
   const up = (w) => stepWeight(w, lift, settings, 1);
+  const floor = Math.min(settings.moveUpReps, repMin);
   // Never prescribe a weight the equipment can't be set to.
   let sets = normalizeSets(baseline, n).map((s) => ({ w: stack ? snapWeight(s.w, stack) : s.w, r: s.r }));
   if (!sets.length) return { sets: [], kind: 'none' };
   let kind = 'rep';
+  const atTop = sets.every((s) => s.r >= repMax);
+  const rep = (i) => { sets = sets.map((s, j) => (j === i ? { w: s.w, r: s.r + 1 } : s)); };
+  const may = (s, nw, reps) => old || bigStepOk(s, nw, lift, settings, reps);
   if (family(lift.equipment) === 'together') {
-    // Plate-loaded and machines: all sets move together.
-    const W = Math.max(...sets.map((s) => s.w));
-    const Wn = up(W);
-    if (sets.some((s) => s.w < W - EPS)) {
+    // Plate-loaded, machines, barbells: all sets go up together, each from its own weight.
+    const W = Math.max(...sets.map((s) => s.w)), mixed = sets.some((s) => s.w < W - EPS);
+    const next = sets.map((s) => up(s.w));
+    // A big jump lands on 6 reps, a normal one on the bottom of the range.
+    const land = (s, nw) => (!isBigStep(s.w, nw, lift, settings) || readyToMove([s], nw, lift, repMin) ? repMin : floor);
+    const waits = sets.findIndex((s, i) => next[i] !== null && !may(s, next[i], floor));
+    if (old && mixed) {
       sets = sets.map((s) => (s.w < W - EPS ? { w: W, r: repMin } : s));
       kind = 'catchup';
-    } else if (Wn !== null && (sets.every((s) => s.r >= repMax) || readyToMove(sets, Wn, lift, repMin))) {
-      sets = sets.map(() => ({ w: Wn, r: repMin }));
+    } else if (!stay && next.every((w) => w !== null) && ((atTop && waits < 0) || (!mixed && readyToMove(sets, next[0], lift, repMin)))) {
+      sets = sets.map((s, i) => ({ w: next[i], r: old ? repMin : land(s, next[i]) }));
       kind = 'moveup';
-    } else {
-      const i = furthestBelow(sets, repMax);
-      sets = sets.map((s, j) => (j === i ? { w: s.w, r: s.r + 1 } : s));
-    }
+    } else rep(atTop && waits >= 0 ? waits : furthestBelow(sets, repMax)); // at the top, the next rep goes to the set that holds the jump up
   } else {
     // Cables, dumbbells, bodyweight: one set (the lightest) moves up a weight at a time.
     const minW = Math.min(...sets.map((s) => s.w));
     const i = sets.findIndex((s) => s.w <= minW + EPS);
     const Wn = up(minW);
-    const move = Wn !== null && (sets.every((s) => s.r >= repMax)
+    const waits = Wn !== null && !may(sets[i], Wn, settings.moveUpReps);
+    const move = !stay && Wn !== null && ((atTop && !waits)
       || (sets.every((s) => s.r >= repMin) && readyToMove([sets[i]], Wn, lift, settings.moveUpReps)));
     if (move) {
       sets = sets.map((s, j) => (j === i ? { w: Wn, r: settings.moveUpReps } : s));
       kind = 'moveup';
-    } else {
-      const k = furthestBelow(sets, repMax);
-      sets = sets.map((s, j) => (j === k ? { w: s.w, r: s.r + 1 } : s));
-    }
+    } else rep(atTop && waits ? i : furthestBelow(sets, repMax));
   }
-  const floor = Math.min(settings.moveUpReps, repMin);
   sets = sets.map((s) => ({ w: s.w, r: Math.max(s.r, floor) }));
   return { sets: heavyFirst(sets), kind };
+}
+
+/**
+ * The target after one miss: the same one again. If what you lifted instead became your new best, one step above that,
+ * but no set goes to a weight above both the one you missed and the one you lifted.
+ */
+function afterMiss(miss, baseline, lift, settings) {
+  const next = computeTarget(baseline, lift, settings), t = heavyFirst(miss.target), d = heavyFirst((miss.work || []).filter(isDone));
+  const top = (i) => Math.max(t[i] ? t[i].w : -1, d[i] ? d[i].w : -1);
+  return next.sets.some((s, i) => s.w > top(i) + EPS) ? computeTarget(baseline, lift, settings, { stay: true }) : next;
+}
+
+/**
+ * Warm-up sets that are really working sets: done at the lightest target weight or more, for its reps or more.
+ * They stay warm-ups in the record; from v2.7 the math reads them as extra working sets.
+ */
+export function countedRamp(ramp, target) {
+  const t = (target || []).filter((s) => s && s.w !== null);
+  if (!t.length) return [];
+  const w = Math.min(...t.map((s) => Number(s.w)));
+  const r = Math.min(...t.filter((s) => s.w <= w + EPS).map((s) => Number(s.r)));
+  return (ramp || []).filter((s) => isDone(s) && s.w !== null && s.w !== '' && Number(s.w) >= w - EPS && Number(s.r) >= r);
+}
+
+/**
+ * Two missed sessions in a row: the sets that missed both times go 5 to 10% lighter, at least one real step
+ * (if no set missed twice, the ones that missed last time do). How far depends on what you did in those two sessions.
+ * misses: the two sessions, oldest first: [{ target, work, offset }]. Sets are matched heaviest first.
+ * Returns { sets, drops: [{ from: {w,r}, to: {w,r} }] }.
+ */
+export function backOff(misses, lift, settings = DEFAULT_SETTINGS) {
+  const M = misses.map((m) => ({ t: heavyFirst(m.target), d: heavyFirst((m.work || []).filter(isDone)), o: m.offset || 0 }));
+  const last = M[M.length - 1], o = last.o;
+  const short = (m, i) => { const t = m.t[i], d = m.d[i]; return !!t && (!d || d.w < t.w - EPS || epley(d.w + m.o, d.r) < epley(t.w + m.o, t.r) - EPS); };
+  let missed = last.t.map((_, i) => M.every((m) => short(m, i)));
+  if (!missed.some(Boolean)) missed = last.t.map((_, i) => short(last, i));
+  const drops = [];
+  const sets = last.t.map((t, i) => {
+    if (!missed[i]) return { w: t.w, r: t.r };
+    const load = t.w + o, lo = load * (1 - settings.backOffMax / 100), hi = load * (1 - settings.backOffMin / 100);
+    const est = Math.max(0, ...M.map((m) => (m.d[i] ? epley(m.d[i].w + m.o, m.d[i].r) : 0))); // 0: nothing logged for this set
+    const want = est > 0 ? Math.min(hi, Math.max(lo, est / (1 + lift.repMin / 30))) : hi;
+    const one = stepWeight(t.w, lift, settings, -1);
+    let to;
+    if (one === null) to = { w: t.w, r: Math.max(1, Math.floor(t.r * (1 - settings.backOffMax / 100))) }; // nothing lighter: fewer reps
+    else {
+      let w = null;
+      for (let x = one; x !== null && x + o >= lo - EPS; x = stepWeight(x, lift, settings, -1)) {
+        if (x + o <= hi + EPS && (w === null || Math.abs(x + o - want) < Math.abs(w + o - want) - EPS)) w = x;
+      }
+      const big = w === null; // no real weight 5 to 10% down: one step, however big
+      if (big) w = one;
+      const can = est > 0 && w + o > 0 ? Math.floor(30 * (est / (w + o) - 1) + 1e-6) : lift.repMin;
+      to = { w, r: Math.max(Math.min(settings.moveUpReps, lift.repMin), Math.min(can, big && w + o < lo ? lift.repMax + settings.bigStepReps : lift.repMin)) };
+    }
+    drops.push({ from: { w: t.w, r: t.r }, to });
+    return to;
+  });
+  return { sets: heavyFirst(sets), drops };
 }
 
 /** True if every target set is matched by a distinct done set (heavier counts if its Epley is at least as high). */
@@ -317,12 +402,12 @@ export function updateBaseline(baseline, workSets, prescribed, offset = 0) {
  * (each set heavier, or the same weight for at least as many reps): an old target, say from a phone that was offline,
  * never pulls a newer best down.
  */
-export function bestAfter(baseline, work, prescribed, offset, target, lift, settings = DEFAULT_SETTINGS) {
+export function bestAfter(baseline, work, prescribed, offset, target, lift, settings = DEFAULT_SETTINGS, old = false) {
   const u = updateBaseline(baseline, work, prescribed, offset);
   if (u.updated || !(target || []).length) return u.baseline;
   const e = evaluateTarget(target, work, offset);
   const b = heavyFirst(baseline), stepUp = e.hit && e.sets.length === b.length && e.sets.every((s, i) => s.w > b[i].w + EPS || (Math.abs(s.w - b[i].w) < EPS && s.r >= b[i].r));
-  if (!e.hit || !(stepUp || fmtSets(heavyFirst(target)) === fmtSets(computeTarget(baseline, lift, settings).sets))) return baseline;
+  if (!e.hit || !(stepUp || fmtSets(heavyFirst(target)) === fmtSets(computeTarget(baseline, lift, settings, { old }).sets))) return baseline;
   return e.sets;
 }
 
@@ -339,7 +424,7 @@ export function isMoveUp(previous, workSets) {
 }
 
 /**
- * Step back after 3 misses.
+ * Step back after 3 misses, offered for sessions saved before v2.7 (from then on a lift backs off by itself: backOff).
  *  - plate/machine: every set ~10% lighter (whole increments, at least one), same reps.
  *  - cable/DB/bodyweight: the heaviest set drops one weight, same reps.
  *  - nothing lighter possible: ~10% fewer reps on every set.
@@ -447,12 +532,14 @@ export function effortValue(e) {
  * Behind: score below the number on `behindAfter` sessions of the lift in a row.
  * Clears at the next session at or above the number. Move-up sessions never count
  * toward it (they can still clear it). Starts after `behindWarmup` real sessions.
- * entries: [{score, number, moveUp}] chronological.
+ * A session on a target CBE lowered itself never counts either, and turns Behind off: the back-off already answers it.
+ * entries: [{score, number, moveUp, lowered}] chronological.
  */
 export function behindSeries(entries, settings = DEFAULT_SETTINGS) {
   let streak = 0, behind = false;
   return entries.map((e, idx) => {
     if (idx < settings.behindWarmup) return { behind: false, counted: false, streak: 0 };
+    if (e.lowered) { streak = 0; behind = false; return { behind, counted: false, streak }; }
     const below = e.score < e.number - EPS;
     if (e.moveUp) {
       if (!below) { streak = 0; behind = false; }
@@ -485,7 +572,7 @@ export function effortSlip(efforts, settings = DEFAULT_SETTINGS) {
  * Replays a lift's history to derive everything about it.
  * lift: { id, equipment, sets, repMin, repMax, increment, base, bodyweight, hold, seed: {sets, bw} }
  * items: chronological mix of
- *   { kind: 'session', sessionId, date, ts, entry, bw, tags }
+ *   { kind: 'session', sessionId, date, ts, entry, bw, tags, marked } (marked: saved by v2.7+, so its rules apply)
  *   { kind: 'event', type: 'stepback'|'dismiss'|'rebase', ts, sets? }
  */
 /** Sessions saved with the clean-reps gate on (v2.2+) whose "clean reps, full ROM" answer is No. Older sessions never gate. */
@@ -500,13 +587,19 @@ export function replayLift(lift, items, settings = DEFAULT_SETTINGS) {
   let prevWork = seedSets;
   let ch = chInit(seedSets);
   const stack = stackFor(lift, settings); // an old target your equipment can't be set to counts at the real weight below it
-  let streak = [];
+  let streak = [];          // misses in sessions saved before v2.7: they can only lead to a suggestion
+  let missRun = [];         // misses in a row since: two and the lift backs off
+  let fixed = null;         // a target that repeats until it is hit: a back-off, or the old one after "Keep the weight"
   let steppedBack = false;
   const timeline = [];
   for (const it of items) {
     if (it.kind === 'event') {
-      if (it.type === 'stepback' || it.type === 'rebase') { baseline = heavyFirst(it.sets); streak = []; steppedBack = it.type === 'stepback'; }
-      else if (it.type === 'dismiss') streak = [];
+      if (it.type === 'stepback' || it.type === 'rebase') { baseline = heavyFirst(it.sets); streak = []; steppedBack = it.type === 'stepback'; fixed = null; }
+      else if (it.type === 'dismiss') {
+        streak = [];
+        if (fixed && fixed.off) { baseline = fixed.off.before; fixed = { sets: fixed.off.missed, kind: 'rep' }; } // keep the weight
+      }
+      missRun = [];
       continue;
     }
     const e = it.entry;
@@ -514,44 +607,60 @@ export function replayLift(lift, items, settings = DEFAULT_SETTINGS) {
     steppedBack = false;
     const offset = offsetFor(lift, it.bw);
     const prescribed = e.prescribed || lift.sets;
-    const score = liftScore(e.work, prescribed, offset);
+    const asked = realSets(e.target || [], stack);
+    const work = it.marked ? [...countedRamp(e.ramp, asked), ...(e.work || [])] : e.work;
+    const score = liftScore(work, prescribed, offset);
     const number = numberOf(scores, settings.numberWindow);
     const baselineBefore = baseline;
-    const moveUp = isMoveUp(prevWork, e.work);
-    prevWork = (e.work || []).filter(isDone);
+    const moveUp = isMoveUp(prevWork, work);
+    prevWork = (work || []).filter(isDone);
     // Clean-reps gate: a session marked not clean still scores, but no best moves, no target counts as hit,
     // no career best is recorded and no miss is counted. The target simply repeats.
     const gated = !!it.unclean && settings.cleanGate !== false;
-    const hit = gated ? false : evaluateTarget(realSets(e.target || [], stack), e.work, offset).hit;
-    if (hit) streak = [];
-    else if (!e.held && !gated) streak.push({ sessionId: it.sessionId, date: it.date, tags: it.tags || [] });
-    if (!gated) baseline = e.held ? updateBaseline(baseline, e.work, prescribed, offset).baseline : bestAfter(baseline, e.work, prescribed, offset, realSets(e.target, stack), lift, settings);
-    const chr = gated ? { next: ch, events: [], flags: {} } : chSession(ch, e.work, settings);
+    const hit = gated ? false : evaluateTarget(asked, work, offset).hit;
+    const lowered = !!it.marked && !!fixed && !!fixed.off && fmtSets(heavyFirst(asked)) === fmtSets(fixed.sets);
+    const missed = !hit && !e.held && !gated;
+    if (!gated && !(it.marked && fixed && missed)) baseline = e.held ? updateBaseline(baseline, work, prescribed, offset).baseline : bestAfter(baseline, work, prescribed, offset, asked, lift, settings, !it.marked);
+    if (hit) { streak = []; missRun = []; fixed = null; }
+    else if (missed && !it.marked) streak.push({ sessionId: it.sessionId, date: it.date, tags: it.tags || [] });
+    else if (missed) {
+      streak = [];
+      missRun.push({ target: asked, work, offset, date: it.date, tags: it.tags || [] });
+      if (missRun.length >= settings.missesForBackOff && asked.length) {
+        const b = backOff(missRun, lift, settings);
+        fixed = { sets: b.sets, kind: 'stepback', off: { before: baseline, missed: heavyFirst(asked), drops: b.drops, misses: missRun.map((m) => ({ date: m.date, tags: m.tags })) } };
+        baseline = b.sets;
+        missRun = [];
+      }
+    }
+    const chr = gated ? { next: ch, events: [], flags: {} } : chSession(ch, work, settings);
     ch = chr.next;
     scores.push(score);
     timeline.push({
       sessionId: it.sessionId, date: it.date, ts: it.ts, tags: it.tags || [],
       score, number, ratio: number > 0 ? score / number : null,
-      moveUp, hit, held: !!e.held, unclean: gated, target: e.target || [], work: e.work,
+      moveUp, hit, held: !!e.held, unclean: gated, lowered, target: e.target || [], work,
       baselineBefore, baselineAfter: baseline, ch: chr.events, chFlags: chr.flags,
-      missStreak: streak.length,
-      heaviest: heaviestSet(e.work), e1rm: bestE1rm(e.work, offset),
+      missStreak: streak.length || missRun.length,
+      heaviest: heaviestSet(work), e1rm: bestE1rm(work, offset),
     });
   }
   const bs = behindSeries(timeline, settings);
   timeline.forEach((t, i) => { t.behind = bs[i].behind; });
   const target = lift.hold && lift.hold.sets
     ? { sets: heavyFirst(realSets(lift.hold.sets, stack)), kind: 'hold' }
-    : computeTarget(baseline, lift, settings);
+    : fixed ? { sets: realSets(normalizeSets(fixed.sets, lift.sets), stack), kind: fixed.kind }
+      : missRun.length ? afterMiss(missRun[missRun.length - 1], baseline, lift, settings) : computeTarget(baseline, lift, settings);
   if (steppedBack && target.kind !== 'hold') target.kind = 'stepback';
   const suggestion = streak.length >= settings.missesForStepBack
     ? { ...stepBack(baseline, lift, settings), misses: streak.slice(-settings.missesForStepBack) }
     : null;
   return {
     liftId: lift.id, seedScore, seedOffset, scores, baseline, target, suggestion, ch, timeline,
+    backoff: fixed && fixed.off && target.kind === 'stepback' ? { drops: fixed.off.drops, misses: fixed.off.misses } : null,
     number: numberOf(scores, settings.numberWindow),
     behind: timeline.length ? timeline[timeline.length - 1].behind : false,
-    missStreak: streak.length,
+    missStreak: streak.length || missRun.length,
   };
 }
 
@@ -666,7 +775,7 @@ export function analyze(state, today) {
     const items = [];
     for (const s of sessions) {
       const e = s.lifts.find((x) => x.liftId === lift.id);
-      if (e) items.push({ kind: 'session', sessionId: s.id, date: s.date, ts: s.finishedAt || 0, entry: e, bw: lift.bodyweight ? bwFor(s.date, s.bw) : s.bw, tags: s.tags || [], unclean: isUnclean(s) });
+      if (e) items.push({ kind: 'session', sessionId: s.id, date: s.date, ts: s.finishedAt || 0, entry: e, bw: lift.bodyweight ? bwFor(s.date, s.bw) : s.bw, tags: s.tags || [], unclean: isUnclean(s), marked: isMarked(s) || isMarked(e) });
     }
     for (const ev of events) if (ev.liftId === lift.id) items.push({ kind: 'event', ...ev });
     items.sort(byTime);
@@ -794,6 +903,7 @@ export function buildReview(A, meta, today, lastExportAt, routine) {
       season: A.currentSeason >= 0 ? consistency(A.sessionStats, A.seasons[A.currentSeason].start, end) : null },
     context: contextSummary(A.sessionStats),
     suggestions: Object.values(A.perLift).filter((L) => L.suggestion).map((L) => ({ liftId: L.liftId, ...L.suggestion })),
+    backoffs: Object.values(A.perLift).filter((L) => L.backoff).map((L) => ({ liftId: L.liftId, ...L.backoff })),
     backupDue: backupAge === null || backupAge >= S.backupDays, backupAge,
   };
 }

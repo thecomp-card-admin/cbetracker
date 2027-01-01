@@ -3,15 +3,17 @@
 For any AI or person who changes this repo. Read this, then README.md and IDENTITY.md.
 
 - **What it is for:** VP lifts a little more than last time, and never loses his history.
-- **Who uses it:** VP only, in the gym, one hand, often offline.
+- **Who uses it:** VP, friends and viewers: in the gym, one hand, often offline. SPEC.md has the product rules, RESUME.md the current state.
 - **Tests that must pass before a push:** `npm test`
 - **Also, when sync or stored data changes:** see tools/e2e/README.md
+- **Also, when scoring or progression changes:** `tools/histories.mjs` and `tools/e2e/rules.cjs` (how to run: top of each file)
 
 ## This app
 - Every deploy: bump `VERSION` in `sw.js`, and add each new file to `ASSETS`.
 - Lift history cannot be replaced. Any change to `store.js`, `cloud.js` or the import needs a test that starts from old data, and a backup branch first.
 - `kit/` holds copies from Comp Kit. Change them there, not here.
 - Gold and Clank are for a new heaviest only.
+- A change to how a session is read needs a mark on new sessions (`RULES` in `logic.js`). Sessions without it keep the rules they were lifted under.
 
 ## How work is done here (VP, 28-29 Dec 2026)
 1. **Goal first.** Before changing anything, write one line: what should be different for the person using the app. If there is a clearly better route to it, do what was asked and name the other route in one line.

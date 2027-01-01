@@ -1,0 +1,65 @@
+# CBE: SPEC
+
+Draft 1, 31 Dec 2026, changed 1 Jan 2027 (see Decision log), from VP's interview answers (Tech & Web chat "Reddit post on coding process", 12:14 to 12:35 PM ET). Starting point: cbe-v2.6.0, live 30 Dec. This file is the only copy; the Drive one points here. It holds no personal numbers.
+
+How to use it: a build implements one numbered build below and nothing else. If a product rule here has to change mid-build, the build stops until VP re-approves the line. Changes are appended under "Decision log" with a date, never edited in silently.
+
+## 1. What CBE is for
+In VP's order:
+1. Show long-run progress.
+2. Get him to the gym.
+3. Tell him today's targets.
+
+## 2. Who and where
+- Audience: VP, friends, and viewers. A stranger who opens the public link must be able to set up and lift with no hub, no account and no help.
+- Phone at the gym is the main screen. The desk screen is looked at now and then. Keep layouts working on a tablet-size landscape screen: a tablet project may follow.
+
+## 3. Fixed rules (VP confirmed all four, 31 Dec)
+- No XP inside CBE. Habits does XP; CBE rewards are earned only.
+- Works the same with the hub off and offline.
+- No personal numbers shared: no bodyweight, name or weights in the repo or sent to the desk.
+- Never lose a logged set: nothing saved is lost or changed silently (the 40 checks in the 2.6.0 results stay green).
+Earlier rules that still stand: seasons are 8 weeks and the season bar never drops; context tags never exclude a session; a clean-reps "No" scores but moves no best; move-ups land only on weights the stack has.
+
+## 4. Problems to fix (VP's words, cleaned up)
+- P1. Progression is not smart. It kept pushing a high weight on a back lift after repeated misses, and it sometimes moves a weight up to a wrong amount.
+- P2. The rest timer does not ping the phone, so he keeps looking at the screen.
+- P3. Warm-ups and working sets are treated inconsistently: a warm-up set equal to the working set that doesn't score, and a working set that is deliberately lower. Drop sets are fine. He wants one consistent rule, or research that justifies treating lifts differently.
+- P4. The app doesn't feel like being in the lift. He wants a now-lifting screen in the way a music player takes over the phone, ideally with his music on it.
+
+## 5. Rules decided in the interview
+- R1. Back-off: after 2 missed sessions in a row on a lift's target, CBE backs off by itself: the sets that missed drop 5 to 10%, at least one real step, reps rebuilt. It says so on the lift, with the reason, and "Keep" undoes it. (Replaces: a missed target repeats without limit.) [changed 1 Jan: Y1, Y2]
+- R2. Weekly goal: 4 sessions, Monday to Sunday.
+- R3. Rest timer: both routes. Everyone gets screen-kept-on during a workout plus a sound at zero. VP also gets a push from the Pi when the phone is locked; that part is opt-in and off without a hub.
+- R4. Music: VP uses Apple Music. A web app on iPhone cannot see or control the Music app, so music control inside CBE is out of scope. The now-lifting screen must leave the phone's own music controls one swipe away and must not stop the music when its timer sound plays.
+
+## 6. Builds, in order (each is one build, one judge pass, one ship yes)
+Before build 1: a research note with sources on (a) when to drop weight after failed sets, (b) weight-jump size by lift type, (c) how warm-up sets and back-off sets should be planned and scored. Every progression rule in build 1 cites that note or is marked "VP's choice". Also pull the real case behind P1 from VP's own history (which lift, which jumps) so the fix is tested on it.
+
+1. Smarter progression (P1, P3, R1). Done when: the P1 case replayed from history backs off after the second miss; no generated target ever uses a weight the stack lacks, and a jump over 10% waits until the reps predict it or the set is 5 reps past the top of its range [changed 1 Jan: Y3]; warm-up, working and drop sets each have one written rule that holds for every lift; 60 made-up histories still lose nothing.
+2. Now-lifting screen and rest timer (P2, P4, R3, R4). Done when: one full-screen view shows the lift, the set, the target and the timer; the phone stays awake through a workout; a sound plays at zero without pausing music; with the hub set, a locked phone gets a push at zero; with the hub off, nothing errors.
+3. In-app set: warm-up builder, deload toggle, clean-reps on/off switch, weekly view against the goal of 4. Done when each works offline and each has a test.
+4. Links: a saved session credits the lift habit in Habits once, on every device; the desk "done today" card is deployed (it rides with DeskHub, not before 6 Jan); gym nudges with Going now, Commit time and Rest day (16 Dec gym hub plan, Pi side). All opt-in.
+5. Viewers and the Brain: first-run setup a stranger can finish; nothing of VP's shows in the public build or its demo mode; ask the Brain app about lifts by voice (after 5 Jan, read-only).
+
+## 7. Not doing
+- Music playback or control inside CBE (see R4). Reopen only if VP wants an Apple developer account for in-app playback.
+- XP, streak points or made-up praise.
+- Logging by hand beyond the sets themselves.
+- Anything that makes the hub or an account required.
+
+## 8. Open
+- Read from VP's history on 1 Jan: the "wrong amounts" were cable targets on weights his stack doesn't have, from before the stack was set (fixed in 2.6.0). The back lift kept asking for the same weight through three and more misses (fixed by Y1).
+- Whether iPhone keeps the screen awake and plays the timer sound in the installed app on his iOS version: test on the real phone in build 2, since 2.6.0 was never tested on a real iPhone.
+- Pi reachable from the gym for the timer push: needs his phone on the tailnet there.
+
+## Decision log
+- 2026-12-31: draft 1 from the interview. Rules R1 to R4 and the build order are VP's answers and Tech & Web's ordering; VP approved the order at 12:31 PM ET.
+- 2027-01-01, VP, "Yes to Y1 to Y6" (plan: brain handoffs 2026-12-31_tech-web_cbe-build1-PLAN.md):
+  - Y1. Back off after 2 missed sessions in a row, by itself.
+  - Y2. R1 changed from "one weight step down" to 5 to 10%, at least one real step.
+  - Y3. Build 1's "done when" changed: a jump over 10% waits for the reps (or 5 past the top), because one pin can be a 50% jump.
+  - Y4. Every working set keeps its own weight. A heavier first set never raises the others.
+  - Y5. A warm-up done at the working weight and reps, or more, counts as a full working set. Other warm-ups and all drop sets never score.
+  - Y6. A session on a target CBE lowered never flags Behind.
+- 2027-01-01, Tech & Web, settled while building: after a drop of more than 10% the reps asked for stop at 5 past the top of the range (the plan had no limit; real data gave 28). After one miss the same target repeats.

@@ -111,7 +111,7 @@ export function career(A, today) {
     let wasBehind = false;
     P.timeline.forEach((t) => {
       if (t.moveUp) moveDates.push(t.date);
-      if (wasBehind && !t.behind) earn('comeback', t.date);
+      if (wasBehind && !t.behind && !t.lowered) earn('comeback', t.date); // a back-off turns Behind off: that is no comeback
       wasBehind = t.behind;
     });
   });
