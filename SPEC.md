@@ -37,6 +37,7 @@ Earlier rules that still stand: seasons are 8 weeks and the season bar never dro
 Before build 1: a research note with sources on (a) when to drop weight after failed sets, (b) weight-jump size by lift type, (c) how warm-up sets and back-off sets should be planned and scored. Every progression rule in build 1 cites that note or is marked "VP's choice". Also pull the real case behind P1 from VP's own history (which lift, which jumps) so the fix is tested on it.
 
 1. Smarter progression (P1, P3, R1). Done when: the P1 case replayed from history backs off after the second miss; no generated target ever uses a weight the stack lacks, and a jump over 10% waits until the reps predict it or the set is 5 reps past the top of its range [changed 1 Jan: Y3]; warm-up, working and drop sets each have one written rule that holds for every lift; 60 made-up histories still lose nothing.
+1b. Skipping costs something (Y13). After build 1 ships, before build 2. Done when: a skipped lift counts as 0 in that day's session rating; a season with fewer than 80% of the planned sets done is no CBE; the made-up lifter who skips one lift in all 16 sessions no longer earns the overall season CBE; no target or weight changes because of a skip; every session saved before it reads exactly as before (new mark, 0 differences in the histories).
 2. Now-lifting screen and rest timer (P2, P4, R3, R4). Done when: one full-screen view shows the lift, the set, the target and the timer; the phone stays awake through a workout; a sound plays at zero without pausing music; with the hub set, a locked phone gets a push at zero; with the hub off, nothing errors.
 3. In-app set: warm-up builder, deload toggle, clean-reps on/off switch, weekly view against the goal of 4. Done when each works offline and each has a test.
 4. Links: a saved session credits the lift habit in Habits once, on every device; the desk "done today" card is deployed (it rides with DeskHub, not before 6 Jan); gym nudges with Going now, Commit time and Rest day (16 Dec gym hub plan, Pi side). All opt-in.
@@ -53,10 +54,11 @@ Before build 1: a research note with sources on (a) when to drop weight after fa
 - Whether iPhone keeps the screen awake and plays the timer sound in the installed app on his iOS version: test on the real phone in build 2, since 2.6.0 was never tested on a real iPhone.
 - Pi reachable from the gym for the timer push: needs his phone on the tailnet there.
 
-- Skipping (VP, 1 Jan, 5:03 PM: "there is no punishment for skipping steps", read as sets and lifts). Measured on made-up lifters, no rule yet:
+- Skipping (VP, 1 Jan, 5:03 PM: "there is no punishment for skipping steps", read as sets and lifts). Measured on made-up lifters, before Y13:
   - A skipped set costs something, but it fades: it scores 0 and the target is missed. Left out every time, the session rating is back to normal after about six sessions, because the number drops with it. The season bar doesn't drop, so that season is no CBE.
   - A skipped lift costs nothing: no score, no miss, no Behind, and the lift is left out of the season. Skipped in all 16 sessions, the overall season CBE was still earned.
-  - It needs a rule from VP and its own build, because it changes how a session is scored. Y10 stays: skipping never lowers the weight.
+  - Rule: Y13 in the decision log, build 1b in section 6. Y10 stays: skipping never lowers the weight.
+  - To settle when build 1b starts: is the 80% counted over all sets together, or for each lift too? Over all sets, someone with five lifts of three sets who always skips the same lift does exactly 80% and keeps the CBE. Tech & Web's pick: each lift too.
 
 ## Decision log
 - 2026-12-31: draft 1 from the interview. Rules R1 to R4 and the build order are VP's answers and Tech & Web's ordering; VP approved the order at 12:31 PM ET.
@@ -97,3 +99,5 @@ Before build 1: a research note with sources on (a) when to drop weight after fa
   - The three hits don't have to be in a row. Two misses in a row lower the target again, and the count starts over.
   - Doing more than the lowered target asks ends the wait: the extra rep was there.
   - Only the lowered target waits. From there each hit asks for one rep more, as everywhere else.
+- 2027-01-01, VP, 8:35 PM ET, "Agree" (to the penalty put to him):
+  - Y13. Skipping costs score, never weight. A skipped lift counts as 0 in that day's session rating. A season CBE needs at least 80% of the planned sets done; the 80% is a starting guess. It is its own build, after build 1 ships.

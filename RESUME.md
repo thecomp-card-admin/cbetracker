@@ -18,7 +18,8 @@ CBE is VP's lifting tracker, a static web app on GitHub Pages from main. Product
 - 2027-01-01, afternoon: VP said yes to Q1 and Q2 (Y7, Y8) and asked for a Fable review before shipping. Both built. The first version of Y8 trapped a stalled lift at one weight; fixed before review (SPEC decision log). ChatGPT, one round on Y7 and Y8 only: fix first, two of five points fixed. Those last fixes were tested, not judged again.
 - 2027-01-01, 3:43 PM ET: Fable review, send back, four points. Spec lines Y9 to Y12 first, then a failing test for each, then the code. No outside judge this round (VP): Fable looks at the four points next.
 - 2027-01-01, 5:02 PM ET: VP restated the finish line: the example lifters as tests, Y7 once per weight, check-all green.
-- 2027-01-01, 5:03 PM ET: VP changed Y9: at the lightest weight the lowered target is hit three times before it asks for one rep more. Built, test first. He also called out that skipping costs nothing; measured and written under Open in SPEC.md, no rule yet.
+- 2027-01-01, 5:03 PM ET: VP changed Y9: at the lightest weight the lowered target is hit three times before it asks for one rep more. Built, test first. He also called out that skipping costs nothing; measured and written under Open in SPEC.md.
+- 2027-01-01, 8:35 PM ET: VP agreed to the skipping rule (Y13). Written into SPEC.md only; the code Fable rechecks is still 7f5b2e9.
 
 ## Test results, build 1
 - `bash tools/check-all.sh` on a fresh clone: all green. npm test 117 + 7 + 13 + 13, histories 60 (5,400 sessions, 0 differences in the past), rules.cjs 25, faults.cjs 40, core.cjs 12, cloud.cjs 18, e2e.py 52, swipe 11, look 260.
@@ -41,7 +42,7 @@ CBE is VP's lifting tracker, a static web app on GitHub Pages from main. Product
 - Not tested: a real iPhone, the live account.
 
 ## Open loops
-- VP decides: what skipping a set or a whole lift should cost (SPEC section 8). Not part of build 1.
+- Y13 (skipping costs score) is agreed, not built. One detail is open: 80% over all sets, or for each lift too (SPEC section 8).
 - Y11 and Y1 meet at the same weight: 9 reps, then 10 on a later set at the same weight, twice, still backs off. Read as Y7 was built (lighter weights only); the other reading stops back-offs Y1 asks for.
 - The card writes "0 x 7" for a bodyweight back-off where the target says BW. Not one of the four points, not changed.
 - For VP later (Fable's notes): Behind can fire on the climb back after a back-off; a counted warm-up is averaged into the score.
@@ -54,7 +55,7 @@ CBE is VP's lifting tracker, a static web app on GitHub Pages from main. Product
 ## Next up (a default, not pre-approved)
 1. Fable looks at Y9 to Y12 only. Accept: go to 2. Send back: Opus fixes the named points on this branch, check-all again.
 2. VP's ship yes: bump VERSION in sw.js to cbe-v2.7.0, merge to main, check the live site, look again after his next two workouts.
-3. Build 2 from SPEC section 6.
+3. Build 1b, skipping (Y13), on its own branch. Then build 2 from SPEC section 6.
 
 ## Limits
 - Work on a branch. Nothing goes to main and no VERSION bump without VP's ship yes.
