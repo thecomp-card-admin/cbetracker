@@ -6,11 +6,10 @@ The single state file for CBE. Anyone can read this repo, so usage readings and 
 ## What this is
 CBE is VP's lifting tracker, a static web app on GitHub Pages from main. Product rules: SPEC.md. Working rules: AGENTS.md.
 
-## Current state (1 Jan 2027, evening)
-- Live: cbe-v2.6.0, commit 3d49130 on main. Undo branch for the next release: backup/v2.6.0.
-- Build 1 (smarter progression, Y1 to Y12) is built and tested on feat/smarter-progression. Not shipped: VERSION is still 2.6.0.
-- Fable reviewed Y1 to Y8 and sent it back with four points. VP agreed (Y9 to Y12). All four rules are built.
-- Waiting for: Fable's look at Y9 to Y12 only (brain handoffs 2027-01-01_tech-web_cbe-build1-FABLE-RECHECK.md, VP starts it), then his ship yes.
+## Current state (1 Jan 2027, late evening)
+- Live: cbe-v2.7.0 on main (build 1, smarter progression, Y1 to Y12). Fable accepted it; VP said ship.
+- Undo: branch backup/v2.6.0, with a higher VERSION in sw.js and cloud.js.
+- Next: build 1b, skipping costs score (Y13).
 
 ## Session log
 - 2026-12-31: process agreed, SPEC draft 1, build order approved, research note and plan written and judged.
@@ -53,9 +52,9 @@ CBE is VP's lifting tracker, a static web app on GitHub Pages from main. Product
 - Sub-agent model on the laptops is not yet set to Opus.
 
 ## Next up (a default, not pre-approved)
-1. Fable looks at Y9 to Y12 only. Accept: go to 2. Send back: Opus fixes the named points on this branch, check-all again.
-2. VP's ship yes: bump VERSION in sw.js to cbe-v2.7.0, merge to main, check the live site, look again after his next two workouts.
-3. Build 1b, skipping (Y13), on its own branch. Then build 2 from SPEC section 6.
+1. Check the next two workouts; count faults found within 7 days.
+2. Build 1b (Y13) on its own branch. VP decides first: 80% over all sets, or each lift too.
+3. Build 2 from SPEC section 6.
 
 ## Limits
 - Work on a branch. Nothing goes to main and no VERSION bump without VP's ship yes.
@@ -65,4 +64,4 @@ CBE is VP's lifting tracker, a static web app on GitHub Pages from main. Product
 
 ## To resume
 Model: Opus 5.6 | Thinking: high
-"Continue CBE from RESUME.md on branch feat/smarter-progression. Repo: thecomp-card-admin/cbetracker."
+"Continue CBE from RESUME.md on main. Repo: thecomp-card-admin/cbetracker."

@@ -85,7 +85,7 @@ Nothing else goes to the hub: no bodyweight, notes, effort answers, or context t
 - Season lengths are part of your account, so every device counts the same seasons.
 - A bodyweight lift on a day with no bodyweight saved is scored with the last one known. With none at all it gets no season verdict.
 
-### v2.7.0 (on branch `feat/smarter-progression`, not released)
+### v2.7.0 (1 Jan 2027)
 - Two missed sessions in a row and a lift backs off by itself: the sets that missed go 5 to 10% lighter (at least one real step) and that target repeats until you hit it or miss it two more times. "Keep" on the lift brings the old target back.
 - The first back-off at a weight never goes below a lighter one you just did for all the reps, on that set or on a set after it. If you get back to that weight and miss twice again, it is the normal 5 to 10%.
 - Where the next weight down is more than 10% lighter, the reps go down first, once, then the weight.

@@ -18,7 +18,7 @@ import { FULL, MOVED, binAdd, clone, freshHist, index, markDelete, markEdit, old
 import * as disk from './store.js';
 import { SUPABASE } from './config.js';
 
-export const APP = 'cbe', VERSION = '2.6.0';
+export const APP = 'cbe', VERSION = '2.7.0';
 const MKEY = `${APP}:sync`, HKEY = 'cloudSync';
 const LOCAL_META = ['persist', 'setupDraft', 'lastExportAt']; // this device only. Season lengths do travel: every device must count the same seasons
 const OK_ID = /^[A-Za-z0-9_-]{1,80}$/;
